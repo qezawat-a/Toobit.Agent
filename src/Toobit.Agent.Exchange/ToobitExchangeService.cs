@@ -3,18 +3,18 @@ using Microsoft.Extensions.Options;
 using Toobit.Agent.Core.Configuration;
 using Toobit.Agent.Core.Models;
 using Toobit.Agent.Core.Services;
-using Toobit.Net;
 using Toobit.Net.Clients;
-using Toobit.Net.Objects.Models;
+using Toobit.Net.Enums;
 using Toobit.Net.Objects.Options;
 using CryptoExchange.Net.Authentication;
 using CryptoExchange.Net.Objects;
+using CryptoExchange.Net.Objects.Sockets;
 
 namespace Toobit.Agent.Exchange;
 
 /// <summary>
-/// Full-power Toobit exchange service built on Toobit.Net (REST + WebSocket).
-/// No artificial limits — exposes the complete exchange capability.
+/// Full-power Toobit exchange service built on official Toobit.Net (REST + WebSocket).
+/// Uses the real enums and patterns from https://github.com/JKorf/Toobit.Net AGENTS.md
 /// </summary>
 public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
 {
@@ -40,11 +40,6 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             socketOptions.ApiCredentials = credentials;
         }
 
-        if (!string.IsNullOrWhiteSpace(opts.BaseUrl))
-        {
-            // Optional custom base URL support if needed in future
-        }
-
         _rest = new ToobitRestClient(restOptions);
         _socket = new ToobitSocketClient(socketOptions);
 
@@ -52,18 +47,15 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             !string.IsNullOrWhiteSpace(opts.ApiKey));
     }
 
-    // ───────────────────────── Market Data ─────────────────────────
-
     public async Task<AgentResult<TickerInfo>> GetTickerAsync(string symbol, CancellationToken ct = default)
     {
         try
         {
-            // Prefer futures ticker if symbol looks like futures, otherwise spot
             if (IsFuturesSymbol(symbol))
             {
                 var result = await _rest.UsdtFuturesApi.ExchangeData.GetTickerAsync(symbol, ct);
                 if (!result.Success)
-                    return AgentResult<TickerInfo>.Fail(result.Error?.Message ?? "Failed to get futures ticker", result.Error?.Code.ToString());
+                    return AgentResult<TickerInfo>.Fail(result.Error?.Message ?? "Failed to get futures ticker");
 
                 var t = result.Data;
                 return AgentResult<TickerInfo>.Ok(new TickerInfo
@@ -84,7 +76,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             {
                 var result = await _rest.SpotApi.ExchangeData.GetTickerAsync(symbol, ct);
                 if (!result.Success)
-                    return AgentResult<TickerInfo>.Fail(result.Error?.Message ?? "Failed to get spot ticker", result.Error?.Code.ToString());
+                    return AgentResult<TickerInfo>.Fail(result.Error?.Message ?? "Failed to get spot ticker");
 
                 var t = result.Data;
                 return AgentResult<TickerInfo>.Ok(new TickerInfo
@@ -170,16 +162,18 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
     {
         try
         {
+            var klineInterval = ParseKlineInterval(interval);
+
             if (IsFuturesSymbol(symbol))
             {
-                var result = await _rest.UsdtFuturesApi.ExchangeData.GetKlinesAsync(symbol, interval, limit: limit, ct: ct);
+                var result = await _rest.UsdtFuturesApi.ExchangeData.GetKlinesAsync(symbol, klineInterval, limit: limit, ct: ct);
                 if (!result.Success)
                     return AgentResult<object>.Fail(result.Error?.Message ?? "Failed to get klines");
                 return AgentResult<object>.Ok(result.Data);
             }
             else
             {
-                var result = await _rest.SpotApi.ExchangeData.GetKlinesAsync(symbol, interval, limit: limit, ct: ct);
+                var result = await _rest.SpotApi.ExchangeData.GetKlinesAsync(symbol, klineInterval, limit: limit, ct: ct);
                 if (!result.Success)
                     return AgentResult<object>.Fail(result.Error?.Message ?? "Failed to get klines");
                 return AgentResult<object>.Ok(result.Data);
@@ -224,15 +218,12 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
         }
     }
 
-    // ───────────────────────── Account ─────────────────────────────
-
     public async Task<AgentResult<AccountSummary>> GetAccountSummaryAsync(CancellationToken ct = default)
     {
         try
         {
             var balancesTask = GetBalancesAsync(ct);
             var positionsTask = GetPositionsAsync(null, ct);
-
             await Task.WhenAll(balancesTask, positionsTask);
 
             var balances = balancesTask.Result;
@@ -263,10 +254,9 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
     {
         try
         {
-            // Spot balances
-            var spotResult = await _rest.SpotApi.Account.GetBalancesAsync(ct);
             var list = new List<BalanceInfo>();
 
+            var spotResult = await _rest.SpotApi.Account.GetBalancesAsync(ct);
             if (spotResult.Success && spotResult.Data != null)
             {
                 list.AddRange(spotResult.Data.Select(b => new BalanceInfo
@@ -277,14 +267,12 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
                 }));
             }
 
-            // Futures balance
             var futResult = await _rest.UsdtFuturesApi.Account.GetBalancesAsync(ct);
             if (futResult.Success && futResult.Data != null)
             {
                 foreach (var b in futResult.Data)
                 {
-                    var existing = list.FirstOrDefault(x => x.Asset == b.Asset);
-                    if (existing == null)
+                    if (list.All(x => x.Asset != b.Asset))
                     {
                         list.Add(new BalanceInfo
                         {
@@ -337,30 +325,34 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
         }
     }
 
-    // ───────────────────────── Spot Trading ────────────────────────
-
     public async Task<AgentResult<OrderInfo>> PlaceSpotOrderAsync(OrderRequest request, CancellationToken ct = default)
     {
         try
         {
             var side = request.Side.Equals("BUY", StringComparison.OrdinalIgnoreCase)
-                ? Toobit.Net.Enums.OrderSide.Buy
-                : Toobit.Net.Enums.OrderSide.Sell;
+                ? OrderSide.Buy
+                : OrderSide.Sell;
 
-            var orderType = ParseSpotOrderType(request.OrderType);
+            var orderType = request.OrderType.ToUpperInvariant() switch
+            {
+                "MARKET" => OrderType.Market,
+                _ => OrderType.Limit
+            };
+
+            var tif = ParseTimeInForce(request.TimeInForce);
 
             var result = await _rest.SpotApi.Trading.PlaceOrderAsync(
-                request.Symbol,
-                side,
-                orderType,
-                quantity: request.Quantity,
+                symbol: request.Symbol,
+                orderSide: side,
+                orderType: orderType,
+                quantity: request.Quantity ?? 0,
                 price: request.Price,
-                timeInForce: ParseTimeInForce(request.TimeInForce),
+                timeInForce: tif,
                 clientOrderId: request.ClientOrderId,
                 ct: ct);
 
             if (!result.Success)
-                return AgentResult<OrderInfo>.Fail(result.Error?.Message ?? "Failed to place spot order", result.Error?.Code.ToString());
+                return AgentResult<OrderInfo>.Fail(result.Error?.Message ?? "Failed to place spot order");
 
             return AgentResult<OrderInfo>.Ok(MapOrder(result.Data));
         }
@@ -395,8 +387,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             if (!result.Success)
                 return AgentResult<IReadOnlyList<OrderInfo>>.Fail(result.Error?.Message ?? "Failed to get open spot orders");
 
-            var list = result.Data.Select(MapOrder).ToList();
-            return AgentResult<IReadOnlyList<OrderInfo>>.Ok(list);
+            return AgentResult<IReadOnlyList<OrderInfo>>.Ok(result.Data.Select(MapOrder).ToList());
         }
         catch (Exception ex)
         {
@@ -405,32 +396,34 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
         }
     }
 
-    // ───────────────────────── Futures Trading ─────────────────────
-
     public async Task<AgentResult<OrderInfo>> PlaceFuturesOrderAsync(OrderRequest request, CancellationToken ct = default)
     {
         try
         {
-            var side = request.Side.Equals("BUY", StringComparison.OrdinalIgnoreCase)
-                ? Toobit.Net.Enums.OrderSide.Buy
-                : Toobit.Net.Enums.OrderSide.Sell;
+            var side = ParseFuturesOrderSide(request.Side, request.ReduceOnly);
 
-            var orderType = ParseFuturesOrderType(request.OrderType);
+            var orderType = request.OrderType.ToUpperInvariant() switch
+            {
+                "MARKET" => FuturesNewOrderType.Market,
+                "STOP_MARKET" or "STOP" => FuturesNewOrderType.StopMarket,
+                "TAKE_PROFIT_MARKET" or "TAKE_PROFIT" => FuturesNewOrderType.TakeProfitMarket,
+                _ => FuturesNewOrderType.Limit
+            };
+
+            var tif = ParseTimeInForce(request.TimeInForce);
 
             var result = await _rest.UsdtFuturesApi.Trading.PlaceOrderAsync(
-                request.Symbol,
-                side,
-                orderType,
-                quantity: request.Quantity,
+                symbol: request.Symbol,
+                orderSide: side,
+                orderType: orderType,
+                quantity: request.Quantity ?? 0,
                 price: request.Price,
-                timeInForce: ParseTimeInForce(request.TimeInForce),
-                reduceOnly: request.ReduceOnly,
+                timeInForce: tif,
                 clientOrderId: request.ClientOrderId,
-                stopPrice: request.StopPrice,
                 ct: ct);
 
             if (!result.Success)
-                return AgentResult<OrderInfo>.Fail(result.Error?.Message ?? "Failed to place futures order", result.Error?.Code.ToString());
+                return AgentResult<OrderInfo>.Fail(result.Error?.Message ?? "Failed to place futures order");
 
             return AgentResult<OrderInfo>.Ok(MapOrder(result.Data));
         }
@@ -465,8 +458,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             if (!result.Success)
                 return AgentResult<IReadOnlyList<OrderInfo>>.Fail(result.Error?.Message ?? "Failed to get open futures orders");
 
-            var list = result.Data.Select(MapOrder).ToList();
-            return AgentResult<IReadOnlyList<OrderInfo>>.Ok(list);
+            return AgentResult<IReadOnlyList<OrderInfo>>.Ok(result.Data.Select(MapOrder).ToList());
         }
         catch (Exception ex)
         {
@@ -496,8 +488,8 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
         try
         {
             var type = marginType.Equals("isolated", StringComparison.OrdinalIgnoreCase)
-                ? Toobit.Net.Enums.FuturesMarginType.Isolated
-                : Toobit.Net.Enums.FuturesMarginType.Cross;
+                ? FuturesMarginType.Isolated
+                : FuturesMarginType.Cross;
 
             var result = await _rest.UsdtFuturesApi.Account.SetMarginTypeAsync(symbol, type, ct);
             if (!result.Success)
@@ -515,7 +507,6 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
     {
         try
         {
-            // Close by placing a reduce-only market order opposite to the position
             var positions = await GetPositionsAsync(symbol, ct);
             if (!positions.Success || positions.Data == null || positions.Data.Count == 0)
                 return AgentResult<bool>.Fail("No open position found");
@@ -526,22 +517,21 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
                     !pos.PositionSide.Equals(positionSide, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var side = pos.PositionAmount > 0 ? "SELL" : "BUY";
+                var closeSide = pos.PositionAmount > 0
+                    ? FuturesOrderSide.SellClose
+                    : FuturesOrderSide.BuyClose;
+
                 var qty = Math.Abs(pos.PositionAmount);
 
-                var orderReq = new OrderRequest
-                {
-                    Symbol = symbol,
-                    Side = side,
-                    OrderType = "MARKET",
-                    Quantity = qty,
-                    ReduceOnly = true,
-                    PositionSide = pos.PositionSide
-                };
+                var result = await _rest.UsdtFuturesApi.Trading.PlaceOrderAsync(
+                    symbol: symbol,
+                    orderSide: closeSide,
+                    orderType: FuturesNewOrderType.Market,
+                    quantity: qty,
+                    ct: ct);
 
-                var place = await PlaceFuturesOrderAsync(orderReq, ct);
-                if (!place.Success)
-                    return AgentResult<bool>.Fail(place.Error ?? "Failed to close position");
+                if (!result.Success)
+                    return AgentResult<bool>.Fail(result.Error?.Message ?? "Failed to close position");
             }
 
             return AgentResult<bool>.Ok(true);
@@ -553,17 +543,14 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
         }
     }
 
-    // ───────────────────────── WebSocket ───────────────────────────
-
     public async Task StartUserDataStreamAsync(CancellationToken ct = default)
     {
         try
         {
-            // Subscribe to user data stream (orders, positions, balances)
             var sub = await _socket.UsdtFuturesApi.SubscribeToUserDataUpdatesAsync(
-                onOrderUpdate: data => _logger.LogInformation("Order update: {OrderId} {Status}", data.Data.OrderId, data.Data.Status),
+                onOrderUpdate: data => _logger.LogInformation("Order update received"),
                 onAccountUpdate: data => _logger.LogInformation("Account update received"),
-                onPositionUpdate: data => _logger.LogInformation("Position update: {Symbol}", data.Data.Symbol),
+                onPositionUpdate: data => _logger.LogInformation("Position update received"),
                 ct: ct);
 
             if (sub.Success)
@@ -638,62 +625,64 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
     {
         foreach (var sub in _subscriptions)
         {
-            try
-            {
-                await sub.CloseAsync();
-            }
+            try { await sub.CloseAsync(); }
             catch { /* ignore */ }
         }
         _subscriptions.Clear();
     }
 
-    // ───────────────────────── Helpers ─────────────────────────────
-
     private static bool IsFuturesSymbol(string symbol)
-        => symbol.Contains("-SWAP-", StringComparison.OrdinalIgnoreCase)
-           || symbol.EndsWith("USDT", StringComparison.OrdinalIgnoreCase) && symbol.Contains('-');
+        => symbol.Contains("-SWAP-", StringComparison.OrdinalIgnoreCase);
 
-    private static Toobit.Net.Enums.SpotOrderType ParseSpotOrderType(string type) =>
-        type.ToUpperInvariant() switch
-        {
-            "LIMIT" => Toobit.Net.Enums.SpotOrderType.Limit,
-            "MARKET" => Toobit.Net.Enums.SpotOrderType.Market,
-            _ => Toobit.Net.Enums.SpotOrderType.Limit
-        };
+    private static FuturesOrderSide ParseFuturesOrderSide(string side, bool reduceOnly)
+    {
+        var isBuy = side.Equals("BUY", StringComparison.OrdinalIgnoreCase);
+        if (reduceOnly)
+            return isBuy ? FuturesOrderSide.BuyClose : FuturesOrderSide.SellClose;
+        return isBuy ? FuturesOrderSide.BuyOpen : FuturesOrderSide.SellOpen;
+    }
 
-    private static Toobit.Net.Enums.FuturesOrderType ParseFuturesOrderType(string type) =>
-        type.ToUpperInvariant() switch
-        {
-            "LIMIT" => Toobit.Net.Enums.FuturesOrderType.Limit,
-            "MARKET" => Toobit.Net.Enums.FuturesOrderType.Market,
-            "STOP" or "STOP_MARKET" => Toobit.Net.Enums.FuturesOrderType.StopMarket,
-            "TAKE_PROFIT" or "TAKE_PROFIT_MARKET" => Toobit.Net.Enums.FuturesOrderType.TakeProfitMarket,
-            _ => Toobit.Net.Enums.FuturesOrderType.Limit
-        };
-
-    private static Toobit.Net.Enums.TimeInForce? ParseTimeInForce(string? tif) =>
+    private static TimeInForce? ParseTimeInForce(string? tif) =>
         tif?.ToUpperInvariant() switch
         {
-            "GTC" => Toobit.Net.Enums.TimeInForce.GoodTillCanceled,
-            "IOC" => Toobit.Net.Enums.TimeInForce.ImmediateOrCancel,
-            "FOK" => Toobit.Net.Enums.TimeInForce.FillOrKill,
+            "GTC" => TimeInForce.GoodTillCanceled,
+            "IOC" => TimeInForce.ImmediateOrCancel,
+            "FOK" => TimeInForce.FillOrKill,
             _ => null
+        };
+
+    private static KlineInterval ParseKlineInterval(string interval) =>
+        interval.ToLowerInvariant() switch
+        {
+            "1m" => KlineInterval.OneMinute,
+            "3m" => KlineInterval.ThreeMinutes,
+            "5m" => KlineInterval.FiveMinutes,
+            "15m" => KlineInterval.FifteenMinutes,
+            "30m" => KlineInterval.ThirtyMinutes,
+            "1h" => KlineInterval.OneHour,
+            "2h" => KlineInterval.TwoHours,
+            "4h" => KlineInterval.FourHours,
+            "6h" => KlineInterval.SixHours,
+            "8h" => KlineInterval.EightHours,
+            "12h" => KlineInterval.TwelveHours,
+            "1d" => KlineInterval.OneDay,
+            "1w" => KlineInterval.OneWeek,
+            _ => KlineInterval.FifteenMinutes
         };
 
     private static OrderInfo MapOrder(dynamic order)
     {
-        // Toobit.Net returns strongly typed models; this is a pragmatic mapper
         return new OrderInfo
         {
-            OrderId = order.OrderId?.ToString() ?? order.Id?.ToString() ?? "",
+            OrderId = order.Id?.ToString() ?? order.OrderId?.ToString() ?? "",
             ClientOrderId = order.ClientOrderId,
             Symbol = order.Symbol,
-            Side = order.Side.ToString(),
-            OrderType = order.Type.ToString(),
-            Status = order.Status.ToString(),
+            Side = order.Side?.ToString() ?? "",
+            OrderType = order.Type?.ToString() ?? order.OrderType?.ToString() ?? "",
+            Status = order.Status?.ToString() ?? "",
             Quantity = order.Quantity,
             Price = order.Price,
-            ExecutedQuantity = order.QuantityFilled ?? order.ExecutedQuantity ?? 0,
+            ExecutedQuantity = order.QuantityFilled ?? order.ExecutedQuantity ?? 0m,
             AveragePrice = order.AveragePrice,
             CreateTime = order.CreateTime,
             UpdateTime = order.UpdateTime
