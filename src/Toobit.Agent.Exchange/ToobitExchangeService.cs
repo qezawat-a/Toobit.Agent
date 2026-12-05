@@ -69,7 +69,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             return AgentResult<TickerInfo>.Ok(new TickerInfo
             {
                 Symbol = t.Symbol,
-                LastPrice = t.LastPrice,
+                LastPrice = t.LastPrice ?? 0,
                 BidPrice = 0,
                 AskPrice = 0,
                 High24h = 0,
@@ -98,7 +98,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             var list = result.Data.Select(t => new TickerInfo
             {
                 Symbol = t.Symbol,
-                LastPrice = t.LastPrice,
+                LastPrice = t.LastPrice ?? 0,
                 Timestamp = DateTime.UtcNow
             }).ToList();
 
@@ -254,7 +254,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             if (!long.TryParse(orderId, out var id))
                 return AgentResult<bool>.Fail("orderId must be numeric");
 
-            var result = await _rest.SpotApi.Trading.CancelOrderAsync(symbol: symbol, orderId: id);
+            var result = await _rest.SpotApi.Trading.CancelOrderAsync(id);
             return result.Success
                 ? AgentResult<bool>.Ok(true)
                 : AgentResult<bool>.Fail(result.Error?.ToString() ?? "Cancel failed");
@@ -315,7 +315,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
             if (!long.TryParse(orderId, out var id))
                 return AgentResult<bool>.Fail("orderId must be numeric");
 
-            var result = await _rest.UsdtFuturesApi.Trading.CancelOrderAsync(symbol: symbol, orderId: id);
+            var result = await _rest.UsdtFuturesApi.Trading.CancelOrderAsync(id);
             return result.Success
                 ? AgentResult<bool>.Ok(true)
                 : AgentResult<bool>.Fail(result.Error?.ToString() ?? "Cancel failed");
@@ -423,7 +423,7 @@ public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
                 update => onUpdate(new TickerInfo
                 {
                     Symbol = symbol,
-                    LastPrice = update.Data.LastPrice,
+                    LastPrice = update.Data.LastPrice ?? 0,
                     Timestamp = DateTime.UtcNow
                 }));
 
