@@ -1,13 +1,14 @@
 using System.ComponentModel;
 using Microsoft.SemanticKernel;
-using Toobit.Agent.Core.Models;
 using Toobit.Agent.Core.Services;
+using Toobit.Net.Enums;
+using Toobit.Net.Objects.Models;
 
 namespace Toobit.Agent.Brain.Plugins;
 
 /// <summary>
-/// Semantic Kernel plugin that exposes Toobit exchange operations
-/// as callable functions for the autonomous agent (real function-calling).
+/// Semantic Kernel functions exposed to the autonomous agent. Each function
+/// forwards to the official Toobit.Net API through <see cref="IExchangeService"/>.
 /// </summary>
 public sealed class TradingPlugin
 {
@@ -18,189 +19,240 @@ public sealed class TradingPlugin
         _exchange = exchange;
     }
 
-    // ───────────────────────── Market ──────────────────────────────
+    // ----- Market -----
 
-    [KernelFunction, Description("Get the latest ticker price and 24h stats for a symbol (spot or futures).")]
+    [KernelFunction, Description("Get the latest 24h ticker for a spot or USDT-M futures symbol.")]
     public async Task<string> GetTickerAsync(
-        [Description("Trading symbol, e.g. BTCUSDT or BTC-SWAP-USDT")] string symbol,
+        [Description("Symbol, e.g. BTCUSDT or BTC-SWAP-USDT")] string symbol,
         CancellationToken ct = default)
     {
-        var result = await _exchange.GetTickerAsync(symbol, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+        return ToobitSymbols.IsFutures(symbol)
+            ? ToobitResultFormatter.Format(await _exchange.GetFuturesTickersAsync(symbol, ct: ct))
+            : ToobitResultFormatter.Format(await _exchange.GetSpotTickersAsync(symbol, ct));
     }
 
-    [KernelFunction, Description("Get order book depth for a symbol.")]
+    [KernelFunction, Description("Get order book depth for a spot or USDT-M futures symbol.")]
     public async Task<string> GetOrderBookAsync(
-        [Description("Trading symbol")] string symbol,
-        [Description("Depth limit, default 10")] int limit = 10,
+        [Description("Symbol")] string symbol,
+        [Description("Depth limit, max 200")] int limit = 10,
         CancellationToken ct = default)
     {
-        var result = await _exchange.GetOrderBookAsync(symbol, limit, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+        return ToobitSymbols.IsFutures(symbol)
+            ? ToobitResultFormatter.Format(await _exchange.GetFuturesOrderBookAsync(symbol, limit, ct))
+            : ToobitResultFormatter.Format(await _exchange.GetSpotOrderBookAsync(symbol, limit, ct));
     }
 
-    [KernelFunction, Description("Get recent candlestick / kline data.")]
+    [KernelFunction, Description("Get candlestick / kline data.")]
     public async Task<string> GetKlinesAsync(
-        [Description("Trading symbol")] string symbol,
-        [Description("Interval: 1m, 5m, 15m, 1h, 4h, 1d")] string interval = "15m",
+        [Description("Symbol")] string symbol,
+        [Description("Interval: 1m,3m,5m,15m,30m,1h,2h,4h,6h,8h,12h,1d,1w,1M")] string interval = "15m",
         [Description("Number of candles")] int limit = 50,
         CancellationToken ct = default)
     {
-        var result = await _exchange.GetKlinesAsync(symbol, interval, limit, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+        if (!ToobitEnumParser.TryParseKlineInterval(interval, out var kline))
+            return ToobitResultFormatter.Error($"Unsupported kline interval '{interval}'");
+
+        return ToobitSymbols.IsFutures(symbol)
+            ? ToobitResultFormatter.Format(await _exchange.GetFuturesKlinesAsync(symbol, kline, limit: limit, ct: ct))
+            : ToobitResultFormatter.Format(await _exchange.GetSpotKlinesAsync(symbol, kline, limit: limit, ct: ct));
     }
 
-    [KernelFunction, Description("Get mark price for a futures symbol.")]
+    [KernelFunction, Description("Get mark price for a USDT-M futures symbol.")]
     public async Task<string> GetMarkPriceAsync(
         [Description("Futures symbol, e.g. BTC-SWAP-USDT")] string symbol,
         CancellationToken ct = default)
-    {
-        var result = await _exchange.GetMarkPriceAsync(symbol, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
-    }
+        => ToobitResultFormatter.Format(await _exchange.GetMarkPriceAsync(symbol, ct));
 
-    [KernelFunction, Description("Get current funding rate for a futures symbol.")]
+    [KernelFunction, Description("Get funding rate for a USDT-M futures symbol.")]
     public async Task<string> GetFundingRateAsync(
-        [Description("Futures symbol")] string symbol,
+        [Description("Futures symbol, e.g. BTC-SWAP-USDT")] string symbol,
         CancellationToken ct = default)
-    {
-        var result = await _exchange.GetFundingRateAsync(symbol, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
-    }
+        => ToobitResultFormatter.Format(await _exchange.GetFundingRateAsync(symbol, ct));
 
-    // ───────────────────────── Account ─────────────────────────────
+    // ----- Account -----
 
-    [KernelFunction, Description("Get full account summary including balances and open positions.")]
+    [KernelFunction, Description("Get spot balances, futures balances and open futures positions.")]
     public async Task<string> GetAccountSummaryAsync(CancellationToken ct = default)
     {
-        var result = await _exchange.GetAccountSummaryAsync(ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+        var spot = await _exchange.GetSpotBalancesAsync(ct);
+        var futures = await _exchange.GetFuturesBalancesAsync(ct);
+        var positions = await _exchange.GetPositionsAsync(ct: ct);
+
+        if (!spot.Success && !futures.Success)
+            return ToobitResultFormatter.FormatError(spot.Error ?? futures.Error);
+
+        return ToobitResultFormatter.Serialize(new
+        {
+            spotBalances = spot.Data,
+            futuresBalances = futures.Data,
+            positions = positions.Data
+        });
     }
 
-    [KernelFunction, Description("Get open futures positions. Optionally filter by symbol.")]
+    [KernelFunction, Description("Get open USDT-M futures positions. Optionally filter by symbol.")]
     public async Task<string> GetPositionsAsync(
         [Description("Optional symbol filter")] string? symbol = null,
         CancellationToken ct = default)
-    {
-        var result = await _exchange.GetPositionsAsync(symbol, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
-    }
+        => ToobitResultFormatter.Format(await _exchange.GetPositionsAsync(symbol, ct: ct));
 
-    // ───────────────────────── Spot Trading ────────────────────────
+    // ----- Spot trading -----
 
-    [KernelFunction, Description("Place a spot order (LIMIT or MARKET).")]
+    [KernelFunction, Description("Place a spot order (LIMIT, MARKET or LIMIT_MAKER).")]
     public async Task<string> PlaceSpotOrderAsync(
         [Description("Symbol, e.g. BTCUSDT")] string symbol,
         [Description("BUY or SELL")] string side,
-        [Description("LIMIT or MARKET")] string orderType,
+        [Description("LIMIT, MARKET or LIMIT_MAKER")] string orderType,
         [Description("Order quantity")] decimal quantity,
-        [Description("Limit price (required for LIMIT orders)")] decimal? price = null,
+        [Description("Limit price (required for LIMIT / LIMIT_MAKER)")] decimal? price = null,
+        [Description("GTC, IOC, FOK or LIMIT_MAKER")] string? timeInForce = null,
         CancellationToken ct = default)
     {
-        var req = new OrderRequest
+        if (!ToobitEnumParser.TryParseOrderSide(side, out var orderSide))
+            return ToobitResultFormatter.Error($"Invalid spot side '{side}'");
+        if (!ToobitEnumParser.TryParseOrderType(orderType, out var type))
+            return ToobitResultFormatter.Error($"Invalid spot order type '{orderType}'");
+
+        TimeInForce? tif = null;
+        if (!string.IsNullOrWhiteSpace(timeInForce))
         {
-            Symbol = symbol,
-            Side = side,
-            OrderType = orderType,
-            Quantity = quantity,
-            Price = price
-        };
-        var result = await _exchange.PlaceSpotOrderAsync(req, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+            if (!ToobitEnumParser.TryParseTimeInForce(timeInForce, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid timeInForce '{timeInForce}'");
+            tif = parsed;
+        }
+
+        var result = await _exchange.PlaceSpotOrderAsync(symbol, orderSide, type, quantity, tif, price, ct: ct);
+        return ToobitResultFormatter.Format(result);
     }
 
-    [KernelFunction, Description("Cancel a spot order.")]
+    [KernelFunction, Description("Cancel a spot order by order id or client order id.")]
     public async Task<string> CancelSpotOrderAsync(
-        [Description("Symbol")] string symbol,
-        [Description("Order ID")] string orderId,
+        [Description("Order id")] long? orderId = null,
+        [Description("Client order id")] string? clientOrderId = null,
         CancellationToken ct = default)
-    {
-        var result = await _exchange.CancelSpotOrderAsync(symbol, orderId, ct);
-        return result.Success ? "Spot order cancelled" : $"Error: {result.Error}";
-    }
+        => ToobitResultFormatter.Format(await _exchange.CancelSpotOrderAsync(orderId, clientOrderId, ct));
 
-    // ───────────────────────── Futures Trading ─────────────────────
+    // ----- Futures trading -----
 
-    [KernelFunction, Description("Place a USDT-M futures order (LIMIT, MARKET, STOP_MARKET, TAKE_PROFIT_MARKET).")]
+    [KernelFunction, Description("Place a USDT-M futures order. MARKET is sent as LIMIT + priceType MARKET, matching the official Toobit.Net API.")]
     public async Task<string> PlaceFuturesOrderAsync(
         [Description("Symbol, e.g. BTC-SWAP-USDT")] string symbol,
-        [Description("BUY or SELL")] string side,
-        [Description("LIMIT, MARKET, STOP_MARKET, TAKE_PROFIT_MARKET")] string orderType,
+        [Description("BUY_OPEN, SELL_OPEN, BUY_CLOSE or SELL_CLOSE")] string side,
+        [Description("LIMIT, MARKET or STOP")] string orderType,
         [Description("Order quantity")] decimal quantity,
-        [Description("Limit or trigger price")] decimal? price = null,
-        [Description("Stop price for conditional orders")] decimal? stopPrice = null,
-        [Description("Reduce-only order")] bool reduceOnly = false,
+        [Description("Order price for LIMIT orders")] decimal? price = null,
+        [Description("Stop price for STOP orders")] decimal? stopPrice = null,
+        [Description("INPUT, OPPONENT, QUEUE, OVER or MARKET")] string? priceType = null,
         CancellationToken ct = default)
     {
-        var req = new OrderRequest
+        if (!ToobitEnumParser.TryParseFuturesOrderSide(side, out var orderSide))
+            return ToobitResultFormatter.Error($"Invalid futures side '{side}'");
+        if (!ToobitEnumParser.TryParseFuturesOrderType(orderType, out var type))
+            return ToobitResultFormatter.Error($"Invalid futures order type '{orderType}'");
+
+        var newOrderType = type == FuturesOrderType.Stop ? FuturesNewOrderType.Stop : FuturesNewOrderType.Limit;
+        PriceType? parsedPriceType = type switch
         {
-            Symbol = symbol,
-            Side = side,
-            OrderType = orderType,
-            Quantity = quantity,
-            Price = price,
-            StopPrice = stopPrice,
-            ReduceOnly = reduceOnly
+            FuturesOrderType.Market => PriceType.Market,
+            _ => null
         };
-        var result = await _exchange.PlaceFuturesOrderAsync(req, ct);
-        return result.Success
-            ? System.Text.Json.JsonSerializer.Serialize(result.Data)
-            : $"Error: {result.Error}";
+
+        if (!string.IsNullOrWhiteSpace(priceType))
+        {
+            if (!ToobitEnumParser.TryParsePriceType(priceType, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid priceType '{priceType}'");
+            parsedPriceType = parsed;
+        }
+
+        var result = await _exchange.PlaceFuturesOrderAsync(
+            symbol, orderSide, newOrderType, quantity, price, parsedPriceType, stopPrice, ct: ct);
+        return ToobitResultFormatter.Format(result);
     }
 
-    [KernelFunction, Description("Cancel a futures order.")]
+    [KernelFunction, Description("Cancel a USDT-M futures order.")]
     public async Task<string> CancelFuturesOrderAsync(
-        [Description("Symbol")] string symbol,
-        [Description("Order ID")] string orderId,
+        [Description("Order id")] long? orderId = null,
+        [Description("Client order id")] string? clientOrderId = null,
+        [Description("LIMIT, MARKET or STOP")] string? orderType = null,
         CancellationToken ct = default)
     {
-        var result = await _exchange.CancelFuturesOrderAsync(symbol, orderId, ct);
-        return result.Success ? "Futures order cancelled" : $"Error: {result.Error}";
+        FuturesOrderType? type = null;
+        if (!string.IsNullOrWhiteSpace(orderType))
+        {
+            if (!ToobitEnumParser.TryParseFuturesOrderType(orderType, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid futures order type '{orderType}'");
+            type = parsed;
+        }
+
+        return ToobitResultFormatter.Format(await _exchange.CancelFuturesOrderAsync(orderId, clientOrderId, type, ct));
     }
 
-    [KernelFunction, Description("Set leverage for a futures symbol.")]
+    [KernelFunction, Description("Set leverage for a USDT-M futures symbol.")]
     public async Task<string> SetLeverageAsync(
-        [Description("Symbol, e.g. BTC-SWAP-USDT")] string symbol,
-        [Description("Leverage value, e.g. 5, 10, 25, 50")] int leverage,
+        [Description("Futures symbol, e.g. BTC-SWAP-USDT")] string symbol,
+        [Description("Leverage value")] int leverage,
         CancellationToken ct = default)
     {
         var result = await _exchange.SetLeverageAsync(symbol, leverage, ct);
-        return result.Success ? $"Leverage set to {leverage}x on {symbol}" : $"Error: {result.Error}";
+        return result.Success
+            ? $"Leverage set to {leverage}x on {symbol}"
+            : ToobitResultFormatter.FormatError(result.Error);
     }
 
-    [KernelFunction, Description("Set margin type (cross or isolated) for a futures symbol.")]
+    [KernelFunction, Description("Set margin type (CROSS or ISOLATED) for a USDT-M futures symbol.")]
     public async Task<string> SetMarginTypeAsync(
-        [Description("Symbol")] string symbol,
-        [Description("cross or isolated")] string marginType,
+        [Description("Futures symbol")] string symbol,
+        [Description("CROSS or ISOLATED")] string marginType,
         CancellationToken ct = default)
     {
-        var result = await _exchange.SetMarginTypeAsync(symbol, marginType, ct);
-        return result.Success ? $"Margin type set to {marginType}" : $"Error: {result.Error}";
+        if (!ToobitEnumParser.TryParseMarginType(marginType, out var parsed))
+            return ToobitResultFormatter.Error($"Invalid margin type '{marginType}'");
+
+        var result = await _exchange.SetMarginTypeAsync(symbol, parsed, ct);
+        return result.Success
+            ? $"Margin type set to {parsed} on {symbol}"
+            : ToobitResultFormatter.FormatError(result.Error);
     }
 
-    [KernelFunction, Description("Close an open futures position using a reduce-only market order.")]
+    [KernelFunction, Description("Close an open USDT-M futures position with a market reduce order.")]
     public async Task<string> ClosePositionAsync(
-        [Description("Symbol")] string symbol,
-        [Description("Optional: LONG or SHORT")] string? positionSide = null,
+        [Description("Futures symbol")] string symbol,
+        [Description("Optional LONG or SHORT filter")] string? positionSide = null,
         CancellationToken ct = default)
     {
-        var result = await _exchange.ClosePositionAsync(symbol, positionSide, ct);
-        return result.Success ? $"Position closed on {symbol}" : $"Error: {result.Error}";
+        PositionSide? side = null;
+        if (!string.IsNullOrWhiteSpace(positionSide))
+        {
+            if (!ToobitEnumParser.TryParsePositionSide(positionSide, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid position side '{positionSide}'");
+            side = parsed;
+        }
+
+        var positions = await _exchange.GetPositionsAsync(symbol, side, ct);
+        if (!positions.Success)
+            return ToobitResultFormatter.FormatError(positions.Error);
+
+        var open = positions.Data?.Where(p => p.Position != 0).ToArray() ?? [];
+        if (open.Length == 0)
+            return ToobitResultFormatter.Error($"No open position for {symbol}");
+
+        var results = new List<object>();
+        foreach (var position in open)
+        {
+            var closeSide = position.PositionSide == PositionSide.Long
+                ? FuturesOrderSide.SellClose
+                : FuturesOrderSide.BuyClose;
+
+            var result = await _exchange.PlaceFuturesOrderAsync(
+                position.Symbol,
+                closeSide,
+                FuturesNewOrderType.Limit,
+                Math.Abs(position.Position),
+                priceType: PriceType.Market,
+                ct: ct);
+
+            results.Add(result.Success ? result.Data! : result.Error!);
+        }
+
+        return ToobitResultFormatter.Serialize(results);
     }
 }

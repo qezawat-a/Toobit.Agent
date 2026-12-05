@@ -1,143 +1,190 @@
 # Toobit.Agent
 
-**Hybrid AI Trading Agent for Toobit Exchange**
+Hybrid AI trading agent for Toobit, built on the official **Toobit.Net 4.9.0** C# library, the official **MCP C# SDK**, and **Semantic Kernel**.
 
-Built on the most complete C# library (**Toobit.Net**) + official MCP C# SDK + Semantic Kernel.
+This repository follows the documented Toobit surfaces rather than hand-written REST calls:
 
----
+- [`JKorf/Toobit.Net`](https://github.com/JKorf/Toobit.Net) for all REST/WebSocket operations.
+- [`toobit-docs/agent-skills`](https://github.com/toobit-docs/agent-skills) for the embedded agent skills under `skills/`.
+- [`api-docs.toobit.com/agent/mcp-server.html`](https://api-docs.toobit.com/agent/mcp-server.html) for the official MCP tool names and symbol conventions.
 
 ## Architecture
 
 ```
-AI Client (Claude / Cursor / etc.)
-        │  MCP (stdio)
+AI client (Claude / Cursor / any MCP client)
+        │ MCP over stdio
         ▼
-┌─────────────────────────────────────┐
-│         Toobit.Agent.Host           │
-│  ┌─────────────┐  ┌──────────────┐  │
-│  │  MCP Server │  │ Autonomous   │  │
-│  │  (tools)    │  │ Agent Loop   │  │
-│  └──────┬──────┘  └──────┬───────┘  │
-│         │                │          │
-│         └────────┬───────┘          │
-│                  ▼                  │
-│         Toobit.Agent.Exchange       │
-│              (Toobit.Net)           │
-└─────────────────────────────────────┘
+┌──────────────────────────────────────┐
+│           Toobit.Agent.Host          │
+│  ┌─────────────┐  ┌───────────────┐  │
+│  │ MCP server  │  │ Autonomous    │  │
+│  │ (58 tools)  │  │ agent loop    │  │
+│  └──────┬──────┘  └──────┬────────┘  │
+│         └────────┬───────┘           │
+│                  ▼                   │
+│        Toobit.Agent.Core             │
+│        IExchangeService              │
+│                  │                   │
+│        Toobit.Agent.Exchange         │
+│        (Toobit.Net 4.9.0)            │
+└──────────────────────────────────────┘
                   │
                   ▼
-            Toobit Exchange
-         (Spot + USDT-M Futures)
+          Toobit Spot + USDT-M Futures
 ```
 
-## Features
+## Official alignment
 
-- **Full power of Toobit.Net** – REST + WebSockets, Spot + USDT-M Futures
-- **MCP Server** – 20+ tools for natural language control from Claude / Cursor
-- **Autonomous background agent** – optional loop that monitors markets and decides actions
-- **Custom LLM support** – OpenAI, Azure OpenAI, Ollama, or your own provider
-- **No artificial limits** – exposes everything the exchange allows
-- **.NET 9**
+- **Exchange library:** `Toobit.Net` `4.9.0` (latest official NuGet/repo release).
+- **Symbol formats:** spot `BTCUSDT`, USDT-M futures `BTC-SWAP-USDT`.
+- **Futures sides:** `BUY_OPEN`, `SELL_OPEN`, `BUY_CLOSE`, `SELL_CLOSE`.
+- **Futures market orders:** sent as `FuturesNewOrderType.Limit` with `PriceType.Market`, exactly as the official `ToobitRestClientUsdtFuturesApiShared` adapter does.
+- **Batch STOP orders:** rejected by `futures_batch_orders` because the official `ToobitFuturesOrderRequest` has no `stopPrice` field; use `futures_place_order` for STOP orders.
+- **Returned models:** official `Toobit.Net.Objects.Models` types directly. No custom response mappings.
+- **MCP names:** the official names from the Toobit MCP documentation (`market_*`, `spot_*`, `futures_*`, `account_*`, `system_get_capabilities`, `trade_get_history`).
+- **Skills:** the three official Toobit agent skills are embedded verbatim under `skills/`. The official Toobit.Net C# skill is under `.claude/skills/toobit-net/`.
+
+### Official MCP tools implemented (58)
+
+| Group | Tools |
+|---|---|
+| Market | `market_get_server_time`, `market_get_exchange_info`, `market_get_depth`, `market_get_trades`, `market_get_klines`, `market_get_ticker_24hr`, `market_get_ticker_price`, `market_get_book_ticker`, `market_get_index_klines`, `market_get_mark_price`, `market_get_mark_price_klines`, `market_get_funding_rate`, `market_get_funding_rate_history`, `market_get_contract_ticker_24hr`, `market_get_contract_ticker_price`, `market_get_index_price`, `market_get_risk_limits` |
+| Spot | `spot_place_order`, `spot_place_order_test`, `spot_batch_orders`, `spot_cancel_order`, `spot_cancel_open_orders`, `spot_cancel_order_by_ids`, `spot_get_order`, `spot_get_open_orders`, `spot_get_trade_orders`, `spot_get_fills` |
+| Futures | `futures_place_order`, `futures_batch_orders`, `futures_cancel_order`, `futures_cancel_all_orders`, `futures_cancel_order_by_ids`, `futures_get_order`, `futures_get_open_orders`, `futures_get_history_orders`, `futures_get_positions`, `futures_set_leverage`, `futures_get_leverage`, `futures_set_margin_type`, `futures_set_trading_stop`, `futures_flash_close`, `futures_reverse_position`, `futures_adjust_margin`, `futures_get_balance`, `futures_get_fills`, `futures_get_commission_rate`, `futures_get_balance_flow` |
+| Account | `account_get_info`, `account_get_balance_flow`, `account_get_sub_accounts`, `account_sub_transfer`, `account_check_api_key`, `account_withdraw`, `account_get_deposit_address`, `account_get_deposit_orders`, `account_get_withdraw_orders` |
+| System / local | `system_get_capabilities`, `trade_get_history` |
+
+`trade_get_history` is a local JSONL audit log maintained by this server; it does not call an undocumented Toobit endpoint.
+
+### Official tools not exposed
+
+`Toobit.Net 4.9.0` has no public client method for these official MCP tools, so they are intentionally omitted rather than guessed:
+
+`market_get_merged_depth`, `market_get_open_interest`, `market_get_long_short_ratio`, `market_get_insurance_fund`, `futures_amend_order`, `futures_get_history_positions`, `futures_auto_add_margin`, `futures_get_today_pnl`.
 
 ## Requirements
 
 - .NET 9 SDK
-- Toobit API Key + Secret (create on https://www.toobit.com)
+- Toobit API key + secret for account/trading tools (public market tools work without credentials)
+- Node.js only if you also want to run the embedded `toobit` CLI skills
 
-## Quick Start
+## Build
 
 ```bash
-# 1. Clone / open the solution
-cd Toobit.Agent
-
-# 2. Restore & build
 dotnet restore
 dotnet build
+```
 
-# 3. Configure credentials
-# Edit src/Toobit.Agent.Host/appsettings.json
-# or set environment variables:
-#   Agent__Toobit__ApiKey=your_key
-#   Agent__Toobit__ApiSecret=your_secret
+## Run the MCP server
 
-# 4. Run (MCP mode)
+The host reads `appsettings.json` from its output directory, so it can be launched from anywhere:
+
+```bash
 dotnet run --project src/Toobit.Agent.Host
 ```
 
-### Claude Desktop / Cursor MCP config
+Logs are written to **stderr** so stdout stays a clean MCP stdio channel.
+
+### Claude Desktop / Cursor MCP configuration
 
 ```json
 {
   "mcpServers": {
     "toobit-agent": {
       "command": "dotnet",
-      "args": ["run", "--project", "/absolute/path/to/Toobit.Agent/src/Toobit.Agent.Host"],
+      "args": [
+        "run",
+        "--project",
+        "/absolute/path/to/Toobit.Agent/src/Toobit.Agent.Host"
+      ],
       "env": {
         "Agent__Toobit__ApiKey": "YOUR_API_KEY",
-        "Agent__Toobit__ApiSecret": "YOUR_API_SECRET"
+        "Agent__Toobit__ApiSecret": "YOUR_API_SECRET",
+        "Agent__Mcp__ReadOnly": "false"
       }
     }
   }
 }
 ```
 
+For production, publish first and point the client at the built DLL instead of `dotnet run`.
+
+### Read-only mode
+
+Set `Agent:Mcp:ReadOnly` to `true` (or `Agent__Mcp__ReadOnly=true`) to disable every write tool: spot/futures order placement, cancellation, leverage, margin, withdrawals and transfers. Public market tools and account queries remain available.
+
 ## Configuration
 
-All settings live under the `Agent` section in `appsettings.json`.
+All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings.json`.
 
 | Section | Key | Description |
-|---------|-----|-------------|
-| `Toobit` | `ApiKey` / `ApiSecret` | Exchange credentials |
+|---|---|---|
+| `Toobit` | `ApiKey` / `ApiSecret` | Toobit credentials |
+| `Toobit` | `BaseUrl` | Optional custom REST/WebSocket base URL |
 | `Llm` | `Provider` | `openai`, `azure`, `ollama`, `custom` |
 | `Llm` | `Model` / `ApiKey` / `Endpoint` | LLM connection |
-| `Autonomous` | `Enabled` | Turn background agent on/off |
-| `Autonomous` | `WatchSymbols` | Symbols to monitor |
+| `Autonomous` | `Enabled` | Enable the background decision loop |
+| `Autonomous` | `WatchSymbols` | Spot or USDT-M futures symbols to monitor |
 | `Autonomous` | `SystemPrompt` | Strategy instructions |
-| `Mcp` | `Enabled` | Enable MCP server |
+| `Mcp` | `Enabled` | Enable the MCP stdio server |
+| `Mcp` | `ReadOnly` | Disable all write tools |
 
-## Available MCP Tools
+Prefer environment variables for credentials:
 
-**Market**
-- `GetTicker`, `GetAllTickers`, `GetOrderBook`, `GetKlines`
-- `GetMarkPrice`, `GetFundingRate`
-
-**Account**
-- `GetAccountSummary`, `GetBalances`, `GetPositions`
-
-**Spot**
-- `PlaceSpotOrder`, `CancelSpotOrder`, `GetOpenSpotOrders`
-
-**Futures**
-- `PlaceFuturesOrder`, `CancelFuturesOrder`, `GetOpenFuturesOrders`
-- `SetLeverage`, `SetMarginType`, `ClosePosition`
-
-## Project Structure
-
+```bash
+export Agent__Toobit__ApiKey=...
+export Agent__Toobit__ApiSecret=...
 ```
+
+## Agent skills
+
+The official Toobit skills are copied verbatim:
+
+```text
+skills/
+├── LICENSE
+├── README.md
+├── toobit-cex-market/SKILL.md
+├── toobit-cex-portfolio/SKILL.md
+└── toobit-cex-trade/SKILL.md
+```
+
+They describe the companion `toobit` CLI, which is published separately:
+
+```bash
+npm install -g toobit-trade-cli
+```
+
+The MCP server in this repository exposes the same official tool names, so an MCP client can use the skills' tool references directly.
+
+## Project structure
+
+```text
 Toobit.Agent/
 ├── src/
-│   ├── Toobit.Agent.Core/        # Options, models, IExchangeService
-│   ├── Toobit.Agent.Exchange/    # Toobit.Net implementation
-│   ├── Toobit.Agent.Mcp/         # MCP tool definitions
-│   ├── Toobit.Agent.Brain/       # Semantic Kernel + autonomous loop
-│   └── Toobit.Agent.Host/        # Entry point
-└── README.md
+│   ├── Toobit.Agent.Core/        # Options, IExchangeService, enum/symbol helpers
+│   ├── Toobit.Agent.Exchange/    # Toobit.Net 4.9.0 adapter
+│   ├── Toobit.Agent.Mcp/         # Official-name MCP tools
+│   ├── Toobit.Agent.Brain/       # Semantic Kernel plugin + autonomous loop
+│   └── Toobit.Agent.Host/        # Composition root / stdio MCP host
+├── skills/                       # Official Toobit agent skills
+├── .claude/skills/toobit-net/    # Official Toobit.Net C# skill
+└── Toobit.Agent.sln
 ```
 
-## Next Steps / Extending
+## Security notes
 
-1. Add more MCP tools (batch orders, trade history, etc.) by extending `ToobitMcpTools`.
-2. Improve the autonomous agent with proper function calling / tool use.
-3. Plug your preferred LLM by extending the `AddToobitBrain` switch.
-4. Add risk rules or confirmation gates if desired (currently none by design).
+- Never commit API keys or secrets; use environment variables or a local untracked `appsettings.Development.json`.
+- Use `Agent:Mcp:ReadOnly=true` when you only need market data or portfolio inspection.
+- Test with small amounts or a sub-account before enabling the autonomous loop.
 
 ## References
 
 - [Toobit.Net](https://github.com/JKorf/Toobit.Net)
-- [Toobit Agent Kit](https://github.com/toobit-docs/agent-kit)
-- [Toobit MCP Docs](https://api-docs.toobit.com/agent/mcp-server.html)
+- [Toobit agent skills](https://github.com/toobit-docs/agent-skills)
+- [Toobit MCP documentation](https://api-docs.toobit.com/agent/mcp-server.html)
 - [MCP C# SDK](https://github.com/modelcontextprotocol/csharp-sdk)
 
 ---
 
-**Disclaimer**: This is a powerful trading agent. Use at your own risk. Always test with small amounts or a sub-account first.
+**Disclaimer:** trading involves risk. This project is not financial advice. Use at your own risk.

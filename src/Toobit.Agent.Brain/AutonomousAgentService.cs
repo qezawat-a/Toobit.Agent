@@ -1,3 +1,4 @@
+using CryptoExchange.Net.Objects.Sockets;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,12 +8,14 @@ using Microsoft.SemanticKernel.Connectors.OpenAI;
 using Toobit.Agent.Brain.Plugins;
 using Toobit.Agent.Core.Configuration;
 using Toobit.Agent.Core.Services;
+using Toobit.Net.Objects.Models;
 
 namespace Toobit.Agent.Brain;
 
 /// <summary>
 /// Background autonomous agent with real function-calling.
-/// Uses Semantic Kernel + TradingPlugin so the LLM can call exchange tools directly.
+/// Uses Semantic Kernel + TradingPlugin so the LLM can call the documented
+/// Toobit.Net endpoints directly.
 /// </summary>
 public sealed class AutonomousAgentService : BackgroundService
 {
@@ -20,6 +23,10 @@ public sealed class AutonomousAgentService : BackgroundService
     private readonly IOptions<AgentOptions> _options;
     private readonly IExchangeService _exchange;
     private readonly Kernel _kernel;
+
+    private bool IsAuthenticated =>
+        !string.IsNullOrWhiteSpace(_options.Value.Toobit.ApiKey) &&
+        !string.IsNullOrWhiteSpace(_options.Value.Toobit.ApiSecret);
 
     public AutonomousAgentService(
         ILogger<AutonomousAgentService> logger,
@@ -48,72 +55,145 @@ public sealed class AutonomousAgentService : BackgroundService
             auto.IntervalSeconds,
             string.Join(", ", auto.WatchSymbols));
 
-        // Register the trading plugin so the LLM can call real exchange functions
         if (!_kernel.Plugins.Contains("Trading"))
         {
             _kernel.Plugins.AddFromObject(new TradingPlugin(_exchange), "Trading");
             _logger.LogInformation("TradingPlugin registered for function-calling.");
         }
 
-        // Start private user data stream (orders / positions / balances)
+        using var streamLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var subscriptions = await StartUserStreamsAsync(streamLifetime.Token);
+
         try
         {
-            await _exchange.StartUserDataStreamAsync(stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await RunDecisionCycleAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error in autonomous decision cycle");
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, auto.IntervalSeconds)), stoppingToken);
+            }
+        }
+        finally
+        {
+            await streamLifetime.CancelAsync();
+            foreach (var subscription in subscriptions)
+            {
+                try
+                {
+                    await subscription.CloseAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Failed to close user data subscription");
+                }
+            }
+
+            _logger.LogInformation("Autonomous agent stopped.");
+        }
+    }
+
+    private async Task<List<UpdateSubscription>> StartUserStreamsAsync(CancellationToken ct)
+    {
+        var subscriptions = new List<UpdateSubscription>();
+        var auto = _options.Value.Autonomous;
+        var needsFutures = auto.WatchSymbols.Any(ToobitSymbols.IsFutures) ||
+            auto.WatchSymbols.Any(s => s.Contains("SWAP", StringComparison.OrdinalIgnoreCase));
+
+        if (!IsAuthenticated)
+        {
+            _logger.LogInformation("Toobit API credentials are not configured; user data streams are disabled.");
+            return subscriptions;
+        }
+
+        try
+        {
+            var subscription = await _exchange.SubscribeSpotUserDataAsync(
+                listenKey: null,
+                onAccountMessage: e => LogUpdate("spot account", e.Data),
+                onOrderMessage: e => LogUpdate("spot orders", e.Data),
+                onUserTradeMessage: e => LogUpdate("spot trades", e.Data),
+                ct: ct);
+
+            if (subscription.Success && subscription.Data is not null)
+                subscriptions.Add(subscription.Data);
+            else
+                _logger.LogWarning("Could not subscribe to spot user data: {Error}", subscription.Error?.Message);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not start user data stream (continuing without it)");
+            _logger.LogWarning(ex, "Spot user data stream failed (continuing without it)");
         }
 
-        while (!stoppingToken.IsCancellationRequested)
+        if (!needsFutures)
+            return subscriptions;
+
+        try
         {
-            try
-            {
-                await RunDecisionCycleAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error in autonomous decision cycle");
-            }
+            var subscription = await _exchange.SubscribeFuturesUserDataAsync(
+                listenKey: null,
+                onAccountMessage: e => LogUpdate("futures account", e.Data),
+                onOrderMessage: e => LogUpdate("futures orders", e.Data),
+                onPositionMessage: e => LogUpdate("futures positions", e.Data),
+                onUserTradeMessage: e => LogUpdate("futures trades", e.Data),
+                ct: ct);
 
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, auto.IntervalSeconds)), stoppingToken);
+            if (subscription.Success && subscription.Data is not null)
+                subscriptions.Add(subscription.Data);
+            else
+                _logger.LogWarning("Could not subscribe to futures user data: {Error}", subscription.Error?.Message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Futures user data stream failed (continuing without it)");
         }
 
-        _logger.LogInformation("Autonomous agent stopped.");
+        return subscriptions;
+    }
+
+    private void LogUpdate<T>(string channel, T data)
+    {
+        if (!_logger.IsEnabled(LogLevel.Debug))
+            return;
+
+        _logger.LogDebug("User data update on {Channel}: {Data}",
+            channel,
+            ToobitResultFormatter.Serialize(data));
     }
 
     private async Task RunDecisionCycleAsync(CancellationToken ct)
     {
         var auto = _options.Value.Autonomous;
         var chat = _kernel.GetRequiredService<IChatCompletionService>();
-
-        // Build market snapshot for the prompt
         var marketSnapshot = new System.Text.StringBuilder();
+
         foreach (var symbol in auto.WatchSymbols)
         {
-            var ticker = await _exchange.GetTickerAsync(symbol, ct);
-            if (ticker.Success && ticker.Data is not null)
+            if (ToobitSymbols.IsFutures(symbol))
             {
-                marketSnapshot.AppendLine(
-                    $"- {symbol}: Last={ticker.Data.LastPrice} | 24h Change={ticker.Data.PriceChangePercent:F2}% | " +
-                    $"Vol={ticker.Data.QuoteVolume24h:N0}");
+                var ticker = await _exchange.GetFuturesTickersAsync(symbol, ct: ct);
+                AppendTicker(marketSnapshot, symbol, ticker.Success ? ticker.Data?.FirstOrDefault() : null, ticker.Error?.Message);
             }
             else
             {
-                marketSnapshot.AppendLine($"- {symbol}: unavailable ({ticker.Error})");
+                var ticker = await _exchange.GetSpotTickersAsync(symbol, ct);
+                AppendTicker(marketSnapshot, symbol, ticker.Success ? ticker.Data?.FirstOrDefault() : null, ticker.Error?.Message);
             }
         }
 
-        var account = await _exchange.GetAccountSummaryAsync(ct);
-        var accountJson = account.Success
-            ? System.Text.Json.JsonSerializer.Serialize(account.Data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })
-            : $"Error: {account.Error}";
-
+        var accountJson = await BuildAccountSummaryAsync(ct);
         var history = new ChatHistory();
+
         history.AddSystemMessage(auto.SystemPrompt + """
 
 You have access to the Trading plugin functions. Use them when you need more data or want to execute trades.
@@ -133,7 +213,6 @@ Current UTC time: {DateTime.UtcNow:O}
 Analyze the situation. Call any Trading.* functions you need, then decide and execute the best actions (or HOLD).
 """);
 
-        // Enable automatic function calling
         var settings = new OpenAIPromptExecutionSettings
         {
             Temperature = _options.Value.Llm.Temperature,
@@ -145,12 +224,42 @@ Analyze the situation. Call any Trading.* functions you need, then decide and ex
         var content = response.Content?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(content) || content.Equals("HOLD", StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogInformation("Autonomous cycle → HOLD");
-        }
+            _logger.LogInformation("Autonomous cycle -> HOLD");
         else
-        {
             _logger.LogInformation("Autonomous cycle decision:\n{Decision}", content);
+    }
+
+    private static void AppendTicker(
+        System.Text.StringBuilder builder,
+        string symbol,
+        ToobitTicker? ticker,
+        string? error)
+    {
+        if (ticker is null)
+        {
+            builder.AppendLine($"- {symbol}: unavailable ({error})");
+            return;
         }
+
+        builder.AppendLine(
+            $"- {symbol}: Last={ticker.LastPrice} | 24h Change={ticker.PriceChangePercentage:F2}% | " +
+            $"Vol={ticker.QuoteVolume:N0}");
+    }
+
+    private async Task<string> BuildAccountSummaryAsync(CancellationToken ct)
+    {
+        var spot = await _exchange.GetSpotBalancesAsync(ct);
+        var futures = await _exchange.GetFuturesBalancesAsync(ct);
+        var positions = await _exchange.GetPositionsAsync(ct: ct);
+
+        if (!spot.Success && !futures.Success)
+            return ToobitResultFormatter.FormatError(spot.Error ?? futures.Error);
+
+        return ToobitResultFormatter.Serialize(new
+        {
+            spotBalances = spot.Data,
+            futuresBalances = futures.Data,
+            positions = positions.Data
+        });
     }
 }

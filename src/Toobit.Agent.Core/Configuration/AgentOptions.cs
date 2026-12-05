@@ -128,4 +128,10 @@ public sealed class McpOptions
     /// Server version.
     /// </summary>
     public string ServerVersion { get; set; } = "1.0.0";
+
+    /// <summary>
+    /// When true, all write tools are disabled (equivalent to the official
+    /// MCP server's read-only mode).
+    /// </summary>
+    public bool ReadOnly { get; set; }
 }

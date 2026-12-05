@@ -1,463 +1,279 @@
+using CryptoExchange.Net.Authentication;
+using CryptoExchange.Net.Objects;
+using CryptoExchange.Net.Objects.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Toobit.Agent.Core.Configuration;
-using Toobit.Agent.Core.Models;
 using Toobit.Agent.Core.Services;
 using Toobit.Net;
 using Toobit.Net.Clients;
 using Toobit.Net.Enums;
-using CryptoExchange.Net.Objects.Sockets;
+using Toobit.Net.Objects.Models;
 
 namespace Toobit.Agent.Exchange;
 
 /// <summary>
-/// Toobit exchange service aligned with official Toobit.Net examples
-/// (https://github.com/JKorf/Toobit.Net/tree/main/Examples/ai-friendly).
+/// Thin adapter over the official Toobit.Net 4.9.0 clients. There are no
+/// hand-written REST calls or symbol/response mappings here: every method
+/// forwards to the documented Toobit.Net API.
 /// </summary>
-public sealed class ToobitExchangeService : IExchangeService, IAsyncDisposable
+public sealed class ToobitExchangeService : IExchangeService, IDisposable
 {
-    private readonly ILogger<ToobitExchangeService> _logger;
     private readonly ToobitRestClient _rest;
     private readonly ToobitSocketClient _socket;
-    private readonly List<UpdateSubscription> _subscriptions = new();
-    private readonly string? _apiKey;
-    private readonly string? _apiSecret;
+    private readonly ILogger<ToobitExchangeService> _logger;
 
-    public ToobitExchangeService(
-        IOptions<AgentOptions> options,
-        ILogger<ToobitExchangeService> logger)
+    public ToobitExchangeService(IOptions<AgentOptions> options, ILogger<ToobitExchangeService> logger)
     {
         _logger = logger;
-        var opts = options.Value.Toobit;
-        _apiKey = opts.ApiKey;
-        _apiSecret = opts.ApiSecret;
+        var credentials = options.Value.Toobit;
 
-        // Official pattern from 01-spot-quickstart.cs
-        if (!string.IsNullOrWhiteSpace(_apiKey) && !string.IsNullOrWhiteSpace(_apiSecret))
+        _rest = new ToobitRestClient(rest =>
         {
-            _rest = new ToobitRestClient(o =>
-            {
-                o.ApiCredentials = new ToobitCredentials(_apiKey, _apiSecret);
-            });
-        }
-        else
-        {
-            _rest = new ToobitRestClient();
-        }
-
-        _socket = new ToobitSocketClient();
-
-        _logger.LogInformation("ToobitExchangeService initialized (credentials present: {HasCreds})",
-            !string.IsNullOrWhiteSpace(_apiKey));
-    }
-
-    // ───────────────────────── Market Data ─────────────────────────
-
-    public async Task<AgentResult<TickerInfo>> GetTickerAsync(string symbol, CancellationToken ct = default)
-    {
-        try
-        {
-            // Official: GetTickersAsync(symbol) returns collection
-            var result = await _rest.SpotApi.ExchangeData.GetTickersAsync(symbol);
-            if (!result.Success)
-                return AgentResult<TickerInfo>.Fail(result.Error?.ToString() ?? "Ticker failed");
-
-            var t = result.Data.FirstOrDefault();
-            if (t is null)
-                return AgentResult<TickerInfo>.Fail("No ticker data");
-
-            return AgentResult<TickerInfo>.Ok(new TickerInfo
-            {
-                Symbol = t.Symbol,
-                LastPrice = t.LastPrice ?? 0,
-                BidPrice = 0,
-                AskPrice = 0,
-                High24h = 0,
-                Low24h = 0,
-                Volume24h = 0,
-                QuoteVolume24h = 0,
-                PriceChangePercent = 0,
-                Timestamp = DateTime.UtcNow
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "GetTickerAsync failed for {Symbol}", symbol);
-            return AgentResult<TickerInfo>.Fail(ex.Message);
-        }
-    }
-
-    public async Task<AgentResult<IReadOnlyList<TickerInfo>>> GetTickersAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            var result = await _rest.SpotApi.ExchangeData.GetTickersAsync();
-            if (!result.Success)
-                return AgentResult<IReadOnlyList<TickerInfo>>.Fail(result.Error?.ToString() ?? "Tickers failed");
-
-            var list = result.Data.Select(t => new TickerInfo
-            {
-                Symbol = t.Symbol,
-                LastPrice = t.LastPrice ?? 0,
-                Timestamp = DateTime.UtcNow
-            }).ToList();
-
-            return AgentResult<IReadOnlyList<TickerInfo>>.Ok(list);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "GetTickersAsync failed");
-            return AgentResult<IReadOnlyList<TickerInfo>>.Fail(ex.Message);
-        }
-    }
-
-    public Task<AgentResult<object>> GetOrderBookAsync(string symbol, int limit = 20, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<object>.Fail("OrderBook not wired yet — use official GetOrderBook endpoint when needed"));
-
-    public Task<AgentResult<object>> GetKlinesAsync(string symbol, string interval, int limit = 100, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<object>.Fail("Klines not wired yet"));
-
-    public Task<AgentResult<object>> GetMarkPriceAsync(string symbol, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<object>.Fail("MarkPrice not wired yet"));
-
-    public Task<AgentResult<object>> GetFundingRateAsync(string symbol, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<object>.Fail("FundingRate not wired yet"));
-
-    // ───────────────────────── Account ─────────────────────────────
-
-    public async Task<AgentResult<AccountSummary>> GetAccountSummaryAsync(CancellationToken ct = default)
-    {
-        var balances = await GetBalancesAsync(ct);
-        var positions = await GetPositionsAsync(null, ct);
-
-        if (!balances.Success)
-            return AgentResult<AccountSummary>.Fail(balances.Error ?? "balances failed");
-
-        return AgentResult<AccountSummary>.Ok(new AccountSummary
-        {
-            Balances = balances.Data?.ToList() ?? new(),
-            Positions = positions.Success ? positions.Data?.ToList() ?? new() : new(),
-            AvailableBalance = balances.Data?.FirstOrDefault(b => b.Asset == "USDT")?.Free ?? 0,
-            TotalEquity = balances.Data?.Sum(b => b.Total) ?? 0,
-            Timestamp = DateTime.UtcNow
+            if (!string.IsNullOrWhiteSpace(credentials.ApiKey) && !string.IsNullOrWhiteSpace(credentials.ApiSecret))
+                rest.ApiCredentials = new ToobitCredentials(credentials.ApiKey, credentials.ApiSecret);
+            if (!string.IsNullOrWhiteSpace(credentials.BaseUrl))
+                rest.Environment = ToobitEnvironment.CreateCustom("custom", credentials.BaseUrl, credentials.BaseUrl);
         });
+
+        _socket = new ToobitSocketClient(socket =>
+        {
+            if (!string.IsNullOrWhiteSpace(credentials.ApiKey) && !string.IsNullOrWhiteSpace(credentials.ApiSecret))
+                socket.ApiCredentials = new ToobitCredentials(credentials.ApiKey, credentials.ApiSecret);
+            if (!string.IsNullOrWhiteSpace(credentials.BaseUrl))
+                socket.Environment = ToobitEnvironment.CreateCustom("custom", credentials.BaseUrl, credentials.BaseUrl);
+        });
+
+        if (string.IsNullOrWhiteSpace(credentials.ApiKey) || string.IsNullOrWhiteSpace(credentials.ApiSecret))
+            _logger.LogWarning("Toobit API credentials are not configured; only public endpoints will work");
     }
 
-    public async Task<AgentResult<IReadOnlyList<BalanceInfo>>> GetBalancesAsync(CancellationToken ct = default)
+    // ----- Spot market data -----
+    public Task<HttpResult<DateTime>> GetServerTimeAsync(CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetServerTimeAsync(ct);
+
+    public Task<HttpResult<ToobitExchangeInfo>> GetSpotExchangeInfoAsync(CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetExchangeInfoAsync(ct);
+
+    public Task<HttpResult<ToobitOrderBook>> GetSpotOrderBookAsync(string symbol, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetOrderBookAsync(symbol, limit, ct);
+
+    public Task<HttpResult<ToobitTrade[]>> GetSpotRecentTradesAsync(string symbol, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetRecentTradesAsync(symbol, limit, ct);
+
+    public Task<HttpResult<ToobitKline[]>> GetSpotKlinesAsync(string symbol, KlineInterval interval, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetKlinesAsync(symbol, interval, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitTicker[]>> GetSpotTickersAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetTickersAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitPrice[]>> GetSpotPricesAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetPricesAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitBookTicker[]>> GetSpotBookTickersAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.SpotApi.ExchangeData.GetBookTickersAsync(symbol, ct);
+
+    // ----- USDT-M futures market data -----
+    public Task<HttpResult<ToobitExchangeInfo>> GetFuturesExchangeInfoAsync(CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetExchangeInfoAsync(ct);
+
+    public Task<HttpResult<ToobitOrderBook>> GetFuturesOrderBookAsync(string symbol, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetOrderBookAsync(symbol, limit, ct);
+
+    public Task<HttpResult<ToobitTrade[]>> GetFuturesRecentTradesAsync(string symbol, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetRecentTradesAsync(symbol, limit, ct);
+
+    public Task<HttpResult<ToobitKline[]>> GetFuturesKlinesAsync(string symbol, KlineInterval interval, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetKlinesAsync(symbol, interval, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitMarkKline[]>> GetMarkPriceKlinesAsync(string symbol, KlineInterval interval, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetMarkPriceKlinesAsync(symbol, interval, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitFuturesKline[]>> GetIndexPriceKlinesAsync(string symbol, KlineInterval interval, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetIndexPriceKlinesAsync(symbol, interval, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitTicker[]>> GetFuturesTickersAsync(string? symbol = null, TickerInterval? interval = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetTickersAsync(symbol, interval, ct);
+
+    public Task<HttpResult<ToobitPrice[]>> GetFuturesPricesAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetPricesAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitBookTicker[]>> GetFuturesBookTickersAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetBookTickersAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitIndexPrices>> GetIndexPricesAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetIndexPricesAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitMarkPrice>> GetMarkPriceAsync(string symbol, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetMarkPriceAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitFundingRate[]>> GetFundingRateAsync(string? symbol = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetFundingRateAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitFundingHistory[]>> GetFundingRateHistoryAsync(string symbol, long? fromId = null, long? endId = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.ExchangeData.GetFundingRateHistoryAsync(symbol, fromId, endId, limit, ct);
+
+    // ----- Spot account -----
+    public Task<HttpResult<ToobitUserBalance>> GetSpotBalancesAsync(CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetBalancesAsync(ct);
+
+    public Task<HttpResult<ToobitTransaction[]>> GetSpotTransactionHistoryAsync(int? accountType = null, string? asset = null, int? flowType = null, long? fromId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetTransactionHistoryAsync(accountType, asset, flowType, fromId, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitSubAccount[]>> GetSubAccountsAsync(CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetSubAccountsAsync(ct);
+
+    public Task<HttpResult> TransferAsync(long fromUid, long toUid, AccountType fromAccountType, AccountType toAccountType, string asset, decimal quantity, CancellationToken ct = default)
+        => _rest.SpotApi.Account.TransferAsync(fromUid, toUid, fromAccountType, toAccountType, asset, quantity, ct);
+
+    public Task<HttpResult<ToobitWithdrawResult>> WithdrawAsync(string asset, string address, decimal quantity, string? network = null, string? tag = null, string? vaspCode = null, string? targetPersonFirstName = null, string? targetPersonLastName = null, string? clientOrderId = null, CancellationToken ct = default)
+        => _rest.SpotApi.Account.WithdrawAsync(asset, address, quantity, network, tag, vaspCode, targetPersonFirstName, targetPersonLastName, clientOrderId, ct);
+
+    public Task<HttpResult<ToobitWithdrawal[]>> GetWithdrawalsAsync(string? asset = null, string? fromId = null, long? withdrawOrderId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetWithdrawalsAsync(asset, fromId, withdrawOrderId, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitDepositAddress>> GetDepositAddressAsync(string asset, string network, CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetDepositAddressAsync(asset, network, ct);
+
+    public Task<HttpResult<ToobitDeposit[]>> GetDepositsAsync(string? asset = null, string? fromId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Account.GetDepositsAsync(asset, fromId, startTime, endTime, limit, ct);
+
+    // ----- USDT-M futures account -----
+    public Task<HttpResult<ToobitFuturesBalance[]>> GetFuturesBalancesAsync(CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.GetBalancesAsync(ct);
+
+    public Task<HttpResult<ToobitPosition[]>> GetPositionsAsync(string? symbol = null, PositionSide? positionSide = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.GetPositionsAsync(symbol, positionSide, ct);
+
+    public Task<HttpResult<ToobitLeverageInfo>> GetLeverageInfoAsync(string symbol, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.GetLeverageInfoAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitLeverage>> SetLeverageAsync(string symbol, int leverage, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.SetLeverageAsync(symbol, leverage, ct);
+
+    public Task<HttpResult<ToobitMarginType>> SetMarginTypeAsync(string symbol, MarginType marginType, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.SetMarginTypeAsync(symbol, marginType, ct);
+
+    public Task<HttpResult<ToobitPositionMargin>> SetPositionMarginAsync(string symbol, PositionSide positionSide, decimal quantity, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.SetPositionMarginAsync(symbol, positionSide, quantity, ct);
+
+    public Task<HttpResult<ToobitFeeRates>> GetFeesAsync(string symbol, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.GetFeesAsync(symbol, ct);
+
+    public Task<HttpResult<ToobitFuturesTransaction[]>> GetFuturesTransactionHistoryAsync(string? asset = null, FlowType? flowType = null, long? fromId = null, long? endId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Account.GetTransactionHistoryAsync(asset, flowType, fromId, endId, startTime, endTime, limit, ct);
+
+    // ----- Spot trading -----
+    public Task<HttpResult> PlaceSpotTestOrderAsync(string symbol, OrderSide orderSide, OrderType orderType, decimal quantity, TimeInForce? timeInForce = null, decimal? price = null, string? clientOrderId = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.PlaceTestOrderAsync(symbol, orderSide, orderType, quantity, timeInForce, price, clientOrderId, ct);
+
+    public Task<HttpResult<ToobitOrder>> PlaceSpotOrderAsync(string symbol, OrderSide orderSide, OrderType orderType, decimal quantity, TimeInForce? timeInForce = null, decimal? price = null, string? clientOrderId = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.PlaceOrderAsync(symbol, orderSide, orderType, quantity, timeInForce, price, clientOrderId, ct);
+
+    public Task<HttpResult<CallResult<ToobitOrder>[]>> PlaceSpotMultipleOrdersAsync(IEnumerable<ToobitOrderRequest> orders, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.PlaceMultipleOrdersAsync(orders, ct);
+
+    public Task<HttpResult<ToobitOrder>> CancelSpotOrderAsync(long? orderId = null, string? clientOrderId = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.CancelOrderAsync(orderId, clientOrderId, ct);
+
+    public Task<HttpResult> CancelAllSpotOrdersAsync(string? symbol = null, OrderSide? side = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.CancelAllOrdersAsync(symbol, side, ct);
+
+    public Task<HttpResult<ToobitCancelResult[]>> CancelSpotMultipleOrdersAsync(IEnumerable<long> orderIds, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.CancelMultipleOrdersAsync(orderIds, ct);
+
+    public Task<HttpResult<ToobitOrder>> GetSpotOrderAsync(long? orderId = null, string? clientOrderId = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.GetOrderAsync(orderId, clientOrderId, ct);
+
+    public Task<HttpResult<ToobitOrder[]>> GetSpotOpenOrdersAsync(long? orderId = null, string? symbol = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.GetOpenOrdersAsync(orderId, symbol, limit, ct);
+
+    public Task<HttpResult<ToobitOrder[]>> GetSpotOrdersAsync(long? orderId = null, string? symbol = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.GetOrdersAsync(orderId, symbol, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitUserTrade[]>> GetSpotUserTradesAsync(string symbol, long? fromId = null, long? toId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.SpotApi.Trading.GetUserTradesAsync(symbol, fromId, toId, startTime, endTime, limit, ct);
+
+    // ----- USDT-M futures trading -----
+    public Task<HttpResult<ToobitFuturesOrder>> PlaceFuturesOrderAsync(string symbol, FuturesOrderSide orderSide, FuturesNewOrderType orderType, decimal quantity, decimal? price = null, PriceType? priceType = null, decimal? stopPrice = null, TimeInForce? timeInForce = null, string? clientOrderId = null, decimal? takeProfit = null, TriggerType? takeProfitTriggerType = null, decimal? takeProfitLimitPrice = null, OrderType? takeProfitOrderType = null, decimal? stopLoss = null, TriggerType? stopLossTriggerType = null, decimal? stopLossLimitPrice = null, OrderType? stopLossOrderType = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.PlaceOrderAsync(symbol, orderSide, orderType, quantity, price, priceType, stopPrice, timeInForce, clientOrderId, takeProfit, takeProfitTriggerType, takeProfitLimitPrice, takeProfitOrderType, stopLoss, stopLossTriggerType, stopLossLimitPrice, stopLossOrderType, ct);
+
+    public Task<HttpResult<CallResult<ToobitFuturesOrder>[]>> PlaceFuturesMultipleOrdersAsync(IEnumerable<ToobitFuturesOrderRequest> orders, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.PlaceMultipleOrdersAsync(orders, ct);
+
+    public Task<HttpResult<ToobitFuturesOrder>> GetFuturesOrderAsync(long? orderId = null, string? clientOrderId = null, FuturesOrderType? orderType = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.GetOrderAsync(orderId, clientOrderId, orderType, ct);
+
+    public Task<HttpResult<ToobitFuturesOrder>> CancelFuturesOrderAsync(long? orderId = null, string? clientOrderId = null, FuturesOrderType? orderType = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.CancelOrderAsync(orderId, clientOrderId, orderType, ct);
+
+    public Task<HttpResult> CancelAllFuturesOrdersAsync(string symbol, OrderSide side, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.CancelAllOrdersAsync(symbol, side, ct);
+
+    public Task<HttpResult<ToobitCancelResult[]>> CancelFuturesMultipleOrdersAsync(IEnumerable<long> orderIds, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.CancelMultipleOrdersAsync(orderIds, ct);
+
+    public Task<HttpResult<ToobitFuturesOrder[]>> GetFuturesOpenOrdersAsync(string? symbol = null, long? orderId = null, FuturesOrderType? orderType = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.GetOpenOrdersAsync(symbol, orderId, orderType, limit, ct);
+
+    public Task<HttpResult<ToobitFuturesOrder[]>> GetFuturesOrderHistoryAsync(string? symbol = null, long? toId = null, FuturesOrderType? orderType = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.GetOrderHistoryAsync(symbol, toId, orderType, startTime, endTime, limit, ct);
+
+    public Task<HttpResult<ToobitTradingStop>> SetFuturesTradingStopAsync(string symbol, PositionSide positionSide, decimal? takeProfitPrice = null, decimal? stopLossPrice = null, TriggerType? takeProfitTriggerType = null, TriggerType? stopLossTriggerType = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.SetTradingStopAsync(symbol, positionSide, takeProfitPrice, stopLossPrice, takeProfitTriggerType, stopLossTriggerType, ct);
+
+    public Task<HttpResult<ToobitFuturesUserTrade[]>> GetFuturesUserTradesAsync(string symbol, long? fromId = null, long? toId = null, DateTime? startTime = null, DateTime? endTime = null, int? limit = null, CancellationToken ct = default)
+        => _rest.UsdtFuturesApi.Trading.GetUserTradesAsync(symbol, fromId, toId, startTime, endTime, limit, ct);
+
+    // ----- WebSocket market subscriptions -----
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeSpotTickerAsync(string symbol, Action<DataEvent<ToobitTickerUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.SpotApi.SubscribeToTickerUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeSpotKlineAsync(string symbol, KlineInterval interval, Action<DataEvent<ToobitKlineUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.SpotApi.SubscribeToKlineUpdatesAsync(symbol, interval, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeSpotOrderBookAsync(string symbol, Action<DataEvent<ToobitOrderBookUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.SpotApi.SubscribeToOrderBookUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeSpotTradesAsync(string symbol, Action<DataEvent<ToobitTradeUpdate[]>> onMessage, CancellationToken ct = default)
+        => _socket.SpotApi.SubscribeToTradeUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesTickerAsync(string symbol, Action<DataEvent<ToobitTickerUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToTickerUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesKlineAsync(string symbol, KlineInterval interval, Action<DataEvent<ToobitKlineUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToKlineUpdatesAsync(symbol, interval, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesOrderBookAsync(string symbol, Action<DataEvent<ToobitOrderBookUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToOrderBookUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesTradesAsync(string symbol, Action<DataEvent<ToobitTradeUpdate[]>> onMessage, CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToTradeUpdatesAsync(symbol, onMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesIndexPriceAsync(string symbol, Action<DataEvent<ToobitIndexUpdate>> onMessage, CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToIndexPriceUpdatesAsync(symbol, onMessage, ct);
+
+    // ----- User data subscriptions -----
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeSpotUserDataAsync(
+        string? listenKey,
+        Action<DataEvent<ToobitAccountUpdate>>? onAccountMessage = null,
+        Action<DataEvent<ToobitOrderUpdate[]>>? onOrderMessage = null,
+        Action<DataEvent<ToobitUserTradeUpdate[]>>? onUserTradeMessage = null,
+        CancellationToken ct = default)
+        => _socket.SpotApi.SubscribeToUserDataUpdatesAsync(listenKey!, onAccountMessage, onOrderMessage, onUserTradeMessage, ct);
+
+    public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesUserDataAsync(
+        string? listenKey,
+        Action<DataEvent<ToobitAccountUpdate[]>>? onAccountMessage = null,
+        Action<DataEvent<ToobitFuturesOrderUpdate[]>>? onOrderMessage = null,
+        Action<DataEvent<ToobitPositionUpdate[]>>? onPositionMessage = null,
+        Action<DataEvent<ToobitUserTradeUpdate[]>>? onUserTradeMessage = null,
+        CancellationToken ct = default)
+        => _socket.UsdtFuturesApi.SubscribeToUserDataUpdatesAsync(listenKey!, onAccountMessage, onOrderMessage, onPositionMessage, onUserTradeMessage, ct);
+
+    public void Dispose()
     {
-        try
-        {
-            var result = await _rest.SpotApi.Account.GetBalancesAsync();
-            if (!result.Success)
-                return AgentResult<IReadOnlyList<BalanceInfo>>.Fail(result.Error?.ToString() ?? "Balances failed");
-
-            // Official example: result.Data.Balances with .Free / .Locked / .Total
-            var list = result.Data.Balances
-                .Where(b => b.Total > 0)
-                .Select(b => new BalanceInfo
-                {
-                    Asset = b.Asset,
-                    Free = b.Free,
-                    Locked = b.Locked
-                }).ToList();
-
-            return AgentResult<IReadOnlyList<BalanceInfo>>.Ok(list);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "GetBalancesAsync failed");
-            return AgentResult<IReadOnlyList<BalanceInfo>>.Fail(ex.Message);
-        }
-    }
-
-    public async Task<AgentResult<IReadOnlyList<PositionInfo>>> GetPositionsAsync(string? symbol = null, CancellationToken ct = default)
-    {
-        try
-        {
-            // Official 02-futures.cs: UsdtFuturesApi.Trading.GetPositionsAsync
-            var result = symbol is null
-                ? await _rest.UsdtFuturesApi.Trading.GetPositionsAsync()
-                : await _rest.UsdtFuturesApi.Trading.GetPositionsAsync(symbol);
-
-            if (!result.Success)
-                return AgentResult<IReadOnlyList<PositionInfo>>.Fail(result.Error?.ToString() ?? "Positions failed");
-
-            var list = result.Data.Select(p => new PositionInfo
-            {
-                Symbol = p.Symbol,
-                PositionSide = p.PositionSide.ToString(),
-                PositionAmount = p.Position,
-                EntryPrice = 0,
-                MarkPrice = 0,
-                UnrealizedPnl = 0,
-                Leverage = 0
-            }).ToList();
-
-            return AgentResult<IReadOnlyList<PositionInfo>>.Ok(list);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "GetPositionsAsync failed");
-            return AgentResult<IReadOnlyList<PositionInfo>>.Fail(ex.Message);
-        }
-    }
-
-    // ───────────────────────── Spot Trading ────────────────────────
-
-    public async Task<AgentResult<OrderInfo>> PlaceSpotOrderAsync(OrderRequest request, CancellationToken ct = default)
-    {
-        try
-        {
-            var side = request.Side.Equals("BUY", StringComparison.OrdinalIgnoreCase)
-                ? OrderSide.Buy
-                : OrderSide.Sell;
-
-            var orderType = request.OrderType.Equals("MARKET", StringComparison.OrdinalIgnoreCase)
-                ? OrderType.Market
-                : OrderType.Limit;
-
-            var result = await _rest.SpotApi.Trading.PlaceOrderAsync(
-                symbol: request.Symbol,
-                orderSide: side,
-                orderType: orderType,
-                quantity: request.Quantity ?? 0,
-                timeInForce: TimeInForce.GoodTillCanceled,
-                price: request.Price);
-
-            if (!result.Success)
-                return AgentResult<OrderInfo>.Fail(result.Error?.ToString() ?? "Place spot order failed");
-
-            return AgentResult<OrderInfo>.Ok(new OrderInfo
-            {
-                OrderId = result.Data.OrderId.ToString(),
-                Symbol = request.Symbol,
-                Side = request.Side,
-                OrderType = request.OrderType,
-                Status = "New",
-                Quantity = request.Quantity ?? 0,
-                Price = request.Price,
-                CreateTime = DateTime.UtcNow
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "PlaceSpotOrderAsync failed");
-            return AgentResult<OrderInfo>.Fail(ex.Message);
-        }
-    }
-
-    public async Task<AgentResult<bool>> CancelSpotOrderAsync(string symbol, string orderId, CancellationToken ct = default)
-    {
-        try
-        {
-            // orderId is long in the official API
-            if (!long.TryParse(orderId, out var id))
-                return AgentResult<bool>.Fail("orderId must be numeric");
-
-            var result = await _rest.SpotApi.Trading.CancelOrderAsync(id);
-            return result.Success
-                ? AgentResult<bool>.Ok(true)
-                : AgentResult<bool>.Fail(result.Error?.ToString() ?? "Cancel failed");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "CancelSpotOrderAsync failed");
-            return AgentResult<bool>.Fail(ex.Message);
-        }
-    }
-
-    public Task<AgentResult<IReadOnlyList<OrderInfo>>> GetOpenSpotOrdersAsync(string? symbol = null, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<IReadOnlyList<OrderInfo>>.Ok(Array.Empty<OrderInfo>()));
-
-    // ───────────────────────── Futures Trading ─────────────────────
-
-    public async Task<AgentResult<OrderInfo>> PlaceFuturesOrderAsync(OrderRequest request, CancellationToken ct = default)
-    {
-        try
-        {
-            // Official: FuturesOrderSide.BuyOpen / SellOpen / BuyClose / SellClose
-            var side = ParseFuturesSide(request.Side, request.ReduceOnly);
-
-            var result = await _rest.UsdtFuturesApi.Trading.PlaceOrderAsync(
-                symbol: request.Symbol,
-                orderSide: side,
-                orderType: FuturesNewOrderType.Limit,
-                quantity: request.Quantity ?? 0,
-                price: request.Price,
-                timeInForce: TimeInForce.GoodTillCanceled);
-
-            if (!result.Success)
-                return AgentResult<OrderInfo>.Fail(result.Error?.ToString() ?? "Place futures order failed");
-
-            return AgentResult<OrderInfo>.Ok(new OrderInfo
-            {
-                OrderId = result.Data.OrderId.ToString(),
-                Symbol = request.Symbol,
-                Side = request.Side,
-                OrderType = request.OrderType,
-                Status = "New",
-                Quantity = request.Quantity ?? 0,
-                Price = request.Price,
-                CreateTime = DateTime.UtcNow
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "PlaceFuturesOrderAsync failed");
-            return AgentResult<OrderInfo>.Fail(ex.Message);
-        }
-    }
-
-    public async Task<AgentResult<bool>> CancelFuturesOrderAsync(string symbol, string orderId, CancellationToken ct = default)
-    {
-        try
-        {
-            if (!long.TryParse(orderId, out var id))
-                return AgentResult<bool>.Fail("orderId must be numeric");
-
-            var result = await _rest.UsdtFuturesApi.Trading.CancelOrderAsync(id);
-            return result.Success
-                ? AgentResult<bool>.Ok(true)
-                : AgentResult<bool>.Fail(result.Error?.ToString() ?? "Cancel failed");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "CancelFuturesOrderAsync failed");
-            return AgentResult<bool>.Fail(ex.Message);
-        }
-    }
-
-    public Task<AgentResult<IReadOnlyList<OrderInfo>>> GetOpenFuturesOrdersAsync(string? symbol = null, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<IReadOnlyList<OrderInfo>>.Ok(Array.Empty<OrderInfo>()));
-
-    public async Task<AgentResult<bool>> SetLeverageAsync(string symbol, int leverage, CancellationToken ct = default)
-    {
-        try
-        {
-            var result = await _rest.UsdtFuturesApi.Account.SetLeverageAsync(symbol, leverage);
-            return result.Success
-                ? AgentResult<bool>.Ok(true)
-                : AgentResult<bool>.Fail(result.Error?.ToString() ?? "SetLeverage failed");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "SetLeverageAsync failed");
-            return AgentResult<bool>.Fail(ex.Message);
-        }
-    }
-
-    public Task<AgentResult<bool>> SetMarginTypeAsync(string symbol, string marginType, CancellationToken ct = default)
-        => Task.FromResult(AgentResult<bool>.Fail("SetMarginType not wired yet"));
-
-    public async Task<AgentResult<bool>> ClosePositionAsync(string symbol, string? positionSide = null, CancellationToken ct = default)
-    {
-        try
-        {
-            var positions = await GetPositionsAsync(symbol, ct);
-            if (!positions.Success || positions.Data is null || positions.Data.Count == 0)
-                return AgentResult<bool>.Fail("No open position");
-
-            foreach (var pos in positions.Data)
-            {
-                var closeSide = pos.PositionAmount > 0
-                    ? FuturesOrderSide.SellClose
-                    : FuturesOrderSide.BuyClose;
-
-                var qty = Math.Abs(pos.PositionAmount);
-                var result = await _rest.UsdtFuturesApi.Trading.PlaceOrderAsync(
-                    symbol: symbol,
-                    orderSide: closeSide,
-                    orderType: FuturesNewOrderType.Limit,
-                    quantity: qty,
-                    price: null,
-                    timeInForce: TimeInForce.GoodTillCanceled);
-
-                if (!result.Success)
-                    return AgentResult<bool>.Fail(result.Error?.ToString() ?? "Close failed");
-            }
-
-            return AgentResult<bool>.Ok(true);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "ClosePositionAsync failed");
-            return AgentResult<bool>.Fail(ex.Message);
-        }
-    }
-
-    // ───────────────────────── WebSocket ───────────────────────────
-
-    public async Task StartUserDataStreamAsync(CancellationToken ct = default)
-    {
-        try
-        {
-            // Official 03-websocket.cs pattern
-            var listenKeyResult = await _rest.SpotApi.Account.StartUserStreamAsync();
-            if (!listenKeyResult.Success)
-            {
-                _logger.LogWarning("StartUserStream failed: {Error}", listenKeyResult.Error);
-                return;
-            }
-
-            var sub = await _socket.SpotApi.SubscribeToUserDataUpdatesAsync(
-                listenKeyResult.Data,
-                onAccountMessage: _ => _logger.LogInformation("Account update"),
-                onOrderMessage: update => _logger.LogInformation("Order updates: {Count}", update.Data.Length),
-                onUserTradeMessage: update => _logger.LogInformation("Trade updates: {Count}", update.Data.Length));
-
-            if (sub.Success)
-                _subscriptions.Add(sub.Data);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "StartUserDataStreamAsync failed");
-        }
-    }
-
-    public async Task SubscribeTickerAsync(string symbol, Action<TickerInfo> onUpdate, CancellationToken ct = default)
-    {
-        try
-        {
-            var sub = await _socket.SpotApi.SubscribeToTickerUpdatesAsync(
-                symbol,
-                update => onUpdate(new TickerInfo
-                {
-                    Symbol = symbol,
-                    LastPrice = update.Data.LastPrice ?? 0,
-                    Timestamp = DateTime.UtcNow
-                }));
-
-            if (sub.Success)
-                _subscriptions.Add(sub.Data);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "SubscribeTickerAsync failed for {Symbol}", symbol);
-        }
-    }
-
-    public async Task UnsubscribeAllAsync(CancellationToken ct = default)
-    {
-        foreach (var sub in _subscriptions)
-        {
-            try { await _socket.UnsubscribeAsync(sub); }
-            catch { /* ignore */ }
-        }
-        _subscriptions.Clear();
-    }
-
-    private static FuturesOrderSide ParseFuturesSide(string side, bool reduceOnly)
-    {
-        var isBuy = side.Equals("BUY", StringComparison.OrdinalIgnoreCase);
-        if (reduceOnly)
-            return isBuy ? FuturesOrderSide.BuyClose : FuturesOrderSide.SellClose;
-        return isBuy ? FuturesOrderSide.BuyOpen : FuturesOrderSide.SellOpen;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await UnsubscribeAllAsync();
-        _rest.Dispose();
         _socket.Dispose();
+        _rest.Dispose();
     }
 }

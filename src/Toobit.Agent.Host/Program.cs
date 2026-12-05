@@ -18,6 +18,7 @@ var builder = Host.CreateApplicationBuilder(args);
 
 // Configuration
 builder.Configuration
+    .SetBasePath(AppContext.BaseDirectory)
     .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true)
     .AddEnvironmentVariables();
@@ -26,7 +27,7 @@ builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentO
 
 // Logging
 builder.Logging.ClearProviders();
-builder.Logging.AddConsole();
+builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Logging.SetMinimumLevel(LogLevel.Information);
 
 // Core services
@@ -38,10 +39,11 @@ var agentOptions = builder.Configuration.GetSection(AgentOptions.SectionName).Ge
 
 if (agentOptions.Mcp.Enabled)
 {
+    builder.Services.AddToobitMcpTools();
     builder.Services
         .AddMcpServer()
         .WithStdioServerTransport()
-        .WithToolsFromAssembly(typeof(ToobitMcpTools).Assembly);
+        .WithToolsFromAssembly(typeof(Toobit.Agent.Mcp.Tools.MarketTools).Assembly);
 }
 
 var host = builder.Build();
