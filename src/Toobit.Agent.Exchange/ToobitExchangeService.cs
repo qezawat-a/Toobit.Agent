@@ -260,7 +260,9 @@ public sealed class ToobitExchangeService : IExchangeService, IDisposable
         Action<DataEvent<ToobitOrderUpdate[]>>? onOrderMessage = null,
         Action<DataEvent<ToobitUserTradeUpdate[]>>? onUserTradeMessage = null,
         CancellationToken ct = default)
-        => _socket.SpotApi.SubscribeToUserDataUpdatesAsync(listenKey!, onAccountMessage, onOrderMessage, onUserTradeMessage, ct);
+        => string.IsNullOrWhiteSpace(listenKey)
+            ? _socket.SpotApi.SubscribeToUserDataUpdatesAsync(onAccountMessage, onOrderMessage, onUserTradeMessage, ct)
+            : _socket.SpotApi.SubscribeToUserDataUpdatesAsync(listenKey, onAccountMessage, onOrderMessage, onUserTradeMessage, ct);
 
     public Task<WebSocketResult<UpdateSubscription>> SubscribeFuturesUserDataAsync(
         string? listenKey,
@@ -269,7 +271,9 @@ public sealed class ToobitExchangeService : IExchangeService, IDisposable
         Action<DataEvent<ToobitPositionUpdate[]>>? onPositionMessage = null,
         Action<DataEvent<ToobitUserTradeUpdate[]>>? onUserTradeMessage = null,
         CancellationToken ct = default)
-        => _socket.UsdtFuturesApi.SubscribeToUserDataUpdatesAsync(listenKey!, onAccountMessage, onOrderMessage, onPositionMessage, onUserTradeMessage, ct);
+        => string.IsNullOrWhiteSpace(listenKey)
+            ? _socket.UsdtFuturesApi.SubscribeToUserDataUpdatesAsync(onAccountMessage, onOrderMessage, onPositionMessage, onUserTradeMessage, ct)
+            : _socket.UsdtFuturesApi.SubscribeToUserDataUpdatesAsync(listenKey, onAccountMessage, onOrderMessage, onPositionMessage, onUserTradeMessage, ct);
 
     public void Dispose()
     {
