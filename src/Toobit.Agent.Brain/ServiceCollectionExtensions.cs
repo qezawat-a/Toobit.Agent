@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.SemanticKernel;
+using Microsoft.SemanticKernel.ChatCompletion;
 using Toobit.Agent.Brain.Plugins;
 using Toobit.Agent.Core.Configuration;
 using Toobit.Agent.Core.Services;
@@ -16,7 +17,8 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<Kernel>(sp =>
         {
-            var opts = sp.GetRequiredService<IOptions<AgentOptions>>().Value.Llm;
+            var agentOptions = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
+            var opts = agentOptions.Llm;
             var builder = Kernel.CreateBuilder();
 
             switch (opts.Provider.ToLowerInvariant())
@@ -53,6 +55,13 @@ public static class ServiceCollectionExtensions
             }
 
             var kernel = builder.Build();
+
+            if (agentOptions.Autonomous.Enabled && kernel.Services.GetService(typeof(IChatCompletionService)) is null)
+            {
+                throw new InvalidOperationException(
+                    $"Autonomous agent is enabled but no chat completion service is registered for LLM provider '{opts.Provider}'. " +
+                    "Configure Agent:Llm with a supported provider and credentials, or register a custom IChatCompletionService.");
+            }
 
             // Pre-register the trading plugin (also re-registered in the hosted service for safety)
             var exchange = sp.GetService<IExchangeService>();
