@@ -21,13 +21,20 @@ public static class ServiceCollectionExtensions
             var opts = agentOptions.Llm;
             var builder = Kernel.CreateBuilder();
 
-            switch (opts.Provider.ToLowerInvariant())
+            var model = string.IsNullOrWhiteSpace(opts.Model) ? "gpt-4o" : opts.Model;
+
+            switch ((opts.Provider ?? "custom").Trim().ToLowerInvariant())
             {
                 case "openai":
-                    if (!string.IsNullOrWhiteSpace(opts.ApiKey))
+                    if (!string.IsNullOrWhiteSpace(opts.Endpoint))
+                    {
+                        // OpenAI-compatible gateway / proxy with a custom base URL.
+                        AddOpenAICompatible(builder, model, opts.Endpoint!, opts.ApiKey, opts.Organization);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(opts.ApiKey))
                     {
                         builder.AddOpenAIChatCompletion(
-                            modelId: string.IsNullOrWhiteSpace(opts.Model) ? "gpt-4o" : opts.Model,
+                            modelId: model,
                             apiKey: opts.ApiKey,
                             orgId: opts.Organization);
                     }
@@ -44,13 +51,22 @@ public static class ServiceCollectionExtensions
                     break;
 
                 case "ollama":
-                    // Requires: Microsoft.SemanticKernel.Connectors.Ollama
-                    // builder.AddOllamaChatCompletion(opts.Model, new Uri(opts.Endpoint ?? "http://localhost:11434"));
+                    // Ollama serves an OpenAI-compatible API under /v1.
+                    var ollama = string.IsNullOrWhiteSpace(opts.Endpoint) ? "http://localhost:11434" : opts.Endpoint!.TrimEnd('/');
+                    if (!ollama.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+                        ollama += "/v1";
+                    AddOpenAICompatible(builder, opts.Model, ollama, opts.ApiKey ?? "ollama", null);
                     break;
 
                 case "custom":
                 default:
-                    // User can replace / extend this factory for any custom IChatCompletionService
+                    // Any OpenAI-compatible endpoint (OpenRouter, LM Studio, vLLM, DeepSeek, Groq, ...).
+                    // Before this fix the "custom" provider (the default in appsettings.json)
+                    // registered nothing, so the autonomous agent could never run or trade.
+                    if (!string.IsNullOrWhiteSpace(opts.Endpoint))
+                        AddOpenAICompatible(builder, model, opts.Endpoint!, opts.ApiKey, opts.Organization);
+                    else if (!string.IsNullOrWhiteSpace(opts.ApiKey))
+                        builder.AddOpenAIChatCompletion(modelId: model, apiKey: opts.ApiKey, orgId: opts.Organization);
                     break;
             }
 
@@ -76,4 +92,13 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<AutonomousAgentService>();
         return services;
     }
+
+#pragma warning disable SKEXP0010 // custom OpenAI endpoint overload is marked experimental
+    private static void AddOpenAICompatible(IKernelBuilder builder, string model, string endpoint, string? apiKey, string? organization)
+        => builder.AddOpenAIChatCompletion(
+            modelId: model,
+            endpoint: new Uri(endpoint),
+            apiKey: string.IsNullOrWhiteSpace(apiKey) ? "none" : apiKey,
+            orgId: organization);
+#pragma warning restore SKEXP0010
 }

@@ -1,6 +1,6 @@
 # Toobit.Agent
 
-Hybrid AI trading agent for Toobit, built on the official **Toobit.Net 4.9.0** C# library, the official **MCP C# SDK**, and **Semantic Kernel**.
+Hybrid AI trading agent for Toobit, built on the official **Toobit.Net 4.11.0** C# library, the official **MCP C# SDK**, and **Semantic Kernel**.
 
 This repository follows the documented Toobit surfaces rather than hand-written REST calls:
 
@@ -26,7 +26,7 @@ AI client (Claude / Cursor / any MCP client)
 │        IExchangeService              │
 │                  │                   │
 │        Toobit.Agent.Exchange         │
-│        (Toobit.Net 4.9.0)            │
+│        (Toobit.Net 4.11.0)            │
 └──────────────────────────────────────┘
                   │
                   ▼
@@ -35,7 +35,7 @@ AI client (Claude / Cursor / any MCP client)
 
 ## Official alignment
 
-- **Exchange library:** `Toobit.Net` `4.9.0` (latest official NuGet/repo release).
+- **Exchange library:** `Toobit.Net` `4.11.0` (latest official NuGet/repo release).
 - **Symbol formats:** spot `BTCUSDT`, USDT-M futures `BTC-SWAP-USDT`.
 - **Futures sides:** `BUY_OPEN`, `SELL_OPEN`, `BUY_CLOSE`, `SELL_CLOSE`.
 - **Futures market orders:** sent as `FuturesNewOrderType.Limit` with `PriceType.Market`, exactly as the official `ToobitRestClientUsdtFuturesApiShared` adapter does.
@@ -58,7 +58,7 @@ AI client (Claude / Cursor / any MCP client)
 
 ### Official tools not exposed
 
-`Toobit.Net 4.9.0` has no public client method for these official MCP tools, so they are intentionally omitted rather than guessed:
+`Toobit.Net 4.11.0` has no public client method for these official MCP tools, so they are intentionally omitted rather than guessed:
 
 `market_get_merged_depth`, `market_get_open_interest`, `market_get_long_short_ratio`, `market_get_insurance_fund`, `futures_amend_order`, `futures_get_history_positions`, `futures_auto_add_margin`, `futures_get_today_pnl`.
 
@@ -163,7 +163,7 @@ The MCP server in this repository exposes the same official tool names, so an MC
 Toobit.Agent/
 ├── src/
 │   ├── Toobit.Agent.Core/        # Options, IExchangeService, enum/symbol helpers
-│   ├── Toobit.Agent.Exchange/    # Toobit.Net 4.9.0 adapter
+│   ├── Toobit.Agent.Exchange/    # Toobit.Net 4.11.0 adapter
 │   ├── Toobit.Agent.Mcp/         # Official-name MCP tools
 │   ├── Toobit.Agent.Brain/       # Semantic Kernel plugin + autonomous loop
 │   └── Toobit.Agent.Host/        # Composition root / stdio MCP host

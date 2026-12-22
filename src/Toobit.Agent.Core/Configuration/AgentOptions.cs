@@ -44,6 +44,14 @@ public sealed class ToobitCredentialsOptions
     /// Optional: Override base URL (leave empty for official production).
     /// </summary>
     public string? BaseUrl { get; set; }
+
+    /// <summary>
+    /// Optional: Override the WebSocket stream URL (e.g. wss://stream.toobit.com).
+    /// Only used together with <see cref="BaseUrl"/>; when empty the official
+    /// stream address is kept, because a REST https:// URL is not a valid
+    /// WebSocket address.
+    /// </summary>
+    public string? SocketUrl { get; set; }
 }
 
 public sealed class LlmOptions

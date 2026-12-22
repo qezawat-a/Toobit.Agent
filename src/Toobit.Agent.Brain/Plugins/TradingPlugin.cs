@@ -133,39 +133,171 @@ public sealed class TradingPlugin
 
     // ----- Futures trading -----
 
-    [KernelFunction, Description("Place a USDT-M futures order. MARKET is sent as LIMIT + priceType MARKET, matching the official Toobit.Net API.")]
+    [KernelFunction, Description("Place a USDT-M futures order. MARKET is sent as LIMIT + priceType MARKET, matching the official Toobit.Net API. Optional leverage is set first, and optional takeProfit/stopLoss are attached to the order.")]
     public async Task<string> PlaceFuturesOrderAsync(
         [Description("Symbol, e.g. BTC-SWAP-USDT")] string symbol,
         [Description("BUY_OPEN, SELL_OPEN, BUY_CLOSE or SELL_CLOSE")] string side,
-        [Description("LIMIT, MARKET or STOP")] string orderType,
-        [Description("Order quantity")] decimal quantity,
-        [Description("Order price for LIMIT orders")] decimal? price = null,
-        [Description("Stop price for STOP orders")] decimal? stopPrice = null,
+        [Description("MARKET, LIMIT, LIMIT_MAKER or STOP")] string orderType,
+        [Description("Order quantity (contracts)")] decimal quantity,
+        [Description("Order price for LIMIT / LIMIT_MAKER orders")] decimal? price = null,
+        [Description("Stop (trigger) price for STOP orders")] decimal? stopPrice = null,
         [Description("INPUT, OPPONENT, QUEUE, OVER or MARKET")] string? priceType = null,
+        [Description("GTC, IOC, FOK or LIMIT_MAKER")] string? timeInForce = null,
+        [Description("Optional leverage to set before placing the order")] int? leverage = null,
+        [Description("Optional take profit trigger price")] decimal? takeProfit = null,
+        [Description("Optional stop loss trigger price")] decimal? stopLoss = null,
+        [Description("MARK_PRICE or CONTRACT_PRICE for TP/SL triggers")] string? triggerType = null,
         CancellationToken ct = default)
     {
         if (!ToobitEnumParser.TryParseFuturesOrderSide(side, out var orderSide))
             return ToobitResultFormatter.Error($"Invalid futures side '{side}'");
-        if (!ToobitEnumParser.TryParseFuturesOrderType(orderType, out var type))
-            return ToobitResultFormatter.Error($"Invalid futures order type '{orderType}'");
 
-        var newOrderType = type == FuturesOrderType.Stop ? FuturesNewOrderType.Stop : FuturesNewOrderType.Limit;
-        PriceType? parsedPriceType = type switch
-        {
-            FuturesOrderType.Market => PriceType.Market,
-            _ => null
-        };
+        var normalized = orderType.Trim().ToUpperInvariant();
+        TimeInForce? tif = null;
+        FuturesNewOrderType newOrderType;
+        PriceType? parsedPriceType = null;
 
-        if (!string.IsNullOrWhiteSpace(priceType))
+        if (normalized == "LIMIT_MAKER")
         {
-            if (!ToobitEnumParser.TryParsePriceType(priceType, out var parsed))
-                return ToobitResultFormatter.Error($"Invalid priceType '{priceType}'");
-            parsedPriceType = parsed;
+            newOrderType = FuturesNewOrderType.Limit;
+            tif = TimeInForce.LimitMaker;
+        }
+        else
+        {
+            if (!ToobitEnumParser.TryParseFuturesOrderType(normalized, out var type))
+                return ToobitResultFormatter.Error($"Invalid futures order type '{orderType}'");
+
+            newOrderType = type == FuturesOrderType.Stop ? FuturesNewOrderType.Stop : FuturesNewOrderType.Limit;
+            if (type == FuturesOrderType.Stop && stopPrice is null)
+                return ToobitResultFormatter.Error("stopPrice is required for STOP futures orders");
+
+            if (type == FuturesOrderType.Market)
+            {
+                // A market order must always carry priceType MARKET; an LLM-supplied
+                // INPUT here used to turn it into a priceless limit order that failed.
+                parsedPriceType = PriceType.Market;
+            }
+            else if (!string.IsNullOrWhiteSpace(priceType))
+            {
+                if (!ToobitEnumParser.TryParsePriceType(priceType, out var parsed))
+                    return ToobitResultFormatter.Error($"Invalid priceType '{priceType}'");
+                parsedPriceType = parsed;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(timeInForce))
+        {
+            if (!ToobitEnumParser.TryParseTimeInForce(timeInForce, out var parsedTif))
+                return ToobitResultFormatter.Error($"Invalid timeInForce '{timeInForce}'");
+            tif = parsedTif;
+        }
+
+        TriggerType? trigger = null;
+        if (!string.IsNullOrWhiteSpace(triggerType))
+        {
+            if (!ToobitEnumParser.TryParseTriggerType(triggerType, out var parsedTrigger))
+                return ToobitResultFormatter.Error($"Invalid trigger type '{triggerType}'");
+            trigger = parsedTrigger;
+        }
+
+        if (leverage is not null)
+        {
+            var lev = await _exchange.SetLeverageAsync(symbol, leverage.Value, ct);
+            if (!lev.Success)
+                return ToobitResultFormatter.FormatError(lev.Error);
         }
 
         var result = await _exchange.PlaceFuturesOrderAsync(
-            symbol, orderSide, newOrderType, quantity, price, parsedPriceType, stopPrice, ct: ct);
+            symbol, orderSide, newOrderType, quantity, price, parsedPriceType, stopPrice, tif,
+            takeProfit: takeProfit,
+            takeProfitTriggerType: takeProfit is null ? null : trigger,
+            stopLoss: stopLoss,
+            stopLossTriggerType: stopLoss is null ? null : trigger,
+            ct: ct);
         return ToobitResultFormatter.Format(result);
+    }
+
+    [KernelFunction, Description("Set or update take profit / stop loss on an open USDT-M futures position.")]
+    public async Task<string> SetTradingStopAsync(
+        [Description("Futures symbol, e.g. BTC-SWAP-USDT")] string symbol,
+        [Description("LONG or SHORT")] string positionSide,
+        [Description("Take profit trigger price")] decimal? takeProfitPrice = null,
+        [Description("Stop loss trigger price")] decimal? stopLossPrice = null,
+        [Description("MARK_PRICE or CONTRACT_PRICE")] string? triggerType = null,
+        CancellationToken ct = default)
+    {
+        if (!ToobitEnumParser.TryParsePositionSide(positionSide, out var side))
+            return ToobitResultFormatter.Error($"Invalid position side '{positionSide}'");
+
+        TriggerType? trigger = null;
+        if (!string.IsNullOrWhiteSpace(triggerType))
+        {
+            if (!ToobitEnumParser.TryParseTriggerType(triggerType, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid trigger type '{triggerType}'");
+            trigger = parsed;
+        }
+
+        return ToobitResultFormatter.Format(await _exchange.SetFuturesTradingStopAsync(
+            symbol, side, takeProfitPrice, stopLossPrice,
+            takeProfitPrice is null ? null : trigger,
+            stopLossPrice is null ? null : trigger,
+            ct));
+    }
+
+    [KernelFunction, Description("Get open USDT-M futures orders, optionally for one symbol.")]
+    public async Task<string> GetFuturesOpenOrdersAsync(
+        [Description("Optional futures symbol")] string? symbol = null,
+        CancellationToken ct = default)
+        => ToobitResultFormatter.Format(await _exchange.GetFuturesOpenOrdersAsync(symbol, ct: ct));
+
+    [KernelFunction, Description("Get open spot orders, optionally for one symbol.")]
+    public async Task<string> GetSpotOpenOrdersAsync(
+        [Description("Optional spot symbol")] string? symbol = null,
+        CancellationToken ct = default)
+        => ToobitResultFormatter.Format(await _exchange.GetSpotOpenOrdersAsync(symbol: symbol, ct: ct));
+
+    [KernelFunction, Description("Cancel all open USDT-M futures orders for a symbol (both sides unless side is given).")]
+    public async Task<string> CancelAllFuturesOrdersAsync(
+        [Description("Futures symbol")] string symbol,
+        [Description("Optional BUY or SELL")] string? side = null,
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(side))
+        {
+            if (!ToobitEnumParser.TryParseOrderSide(side, out var parsed))
+                return ToobitResultFormatter.Error($"Invalid side '{side}'");
+            return ToobitResultFormatter.Format(await _exchange.CancelAllFuturesOrdersAsync(symbol, parsed, ct));
+        }
+
+        var buy = await _exchange.CancelAllFuturesOrdersAsync(symbol, OrderSide.Buy, ct);
+        var sell = await _exchange.CancelAllFuturesOrdersAsync(symbol, OrderSide.Sell, ct);
+        return ToobitResultFormatter.Serialize(new
+        {
+            buy = buy.Success ? "ok" : buy.Error?.Message,
+            sell = sell.Success ? "ok" : sell.Error?.Message
+        });
+    }
+
+    [KernelFunction, Description("Get the current leverage and margin type for a USDT-M futures symbol.")]
+    public async Task<string> GetLeverageAsync(
+        [Description("Futures symbol")] string symbol,
+        CancellationToken ct = default)
+        => ToobitResultFormatter.Format(await _exchange.GetLeverageInfoAsync(symbol, ct));
+
+    [KernelFunction, Description("Get USDT-M futures exchange info (contract sizes, tick sizes, min quantity, max leverage). Use it to size orders correctly.")]
+    public async Task<string> GetFuturesSymbolInfoAsync(
+        [Description("Futures symbol, e.g. BTC-SWAP-USDT")] string symbol,
+        CancellationToken ct = default)
+    {
+        var info = await _exchange.GetFuturesExchangeInfoAsync(ct);
+        if (!info.Success)
+            return ToobitResultFormatter.FormatError(info.Error);
+
+        var contract = info.Data?.ContractSymbols.FirstOrDefault(c =>
+            string.Equals(c.Symbol, symbol, StringComparison.OrdinalIgnoreCase));
+        return contract is null
+            ? ToobitResultFormatter.Error($"Futures contract '{symbol}' was not found")
+            : ToobitResultFormatter.Serialize(contract);
     }
 
     [KernelFunction, Description("Cancel a USDT-M futures order.")]
@@ -250,7 +382,7 @@ public sealed class TradingPlugin
                 priceType: PriceType.Market,
                 ct: ct);
 
-            results.Add(result.Success ? result.Data! : result.Error!);
+            results.Add(result.Success ? result.Data! : new { success = false, error = result.Error?.Message });
         }
 
         return ToobitResultFormatter.Serialize(results);

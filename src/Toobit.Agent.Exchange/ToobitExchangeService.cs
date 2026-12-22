@@ -8,12 +8,13 @@ using Toobit.Agent.Core.Services;
 using Toobit.Net;
 using Toobit.Net.Clients;
 using Toobit.Net.Enums;
+using Toobit.Net.Objects;
 using Toobit.Net.Objects.Models;
 
 namespace Toobit.Agent.Exchange;
 
 /// <summary>
-/// Thin adapter over the official Toobit.Net 4.9.0 clients. There are no
+/// Thin adapter over the official Toobit.Net 4.11.0 clients. There are no
 /// hand-written REST calls or symbol/response mappings here: every method
 /// forwards to the documented Toobit.Net API.
 /// </summary>
@@ -27,25 +28,44 @@ public sealed class ToobitExchangeService : IExchangeService, IDisposable
     {
         _logger = logger;
         var credentials = options.Value.Toobit;
+        var environment = CreateEnvironment(credentials);
 
         _rest = new ToobitRestClient(rest =>
         {
             if (!string.IsNullOrWhiteSpace(credentials.ApiKey) && !string.IsNullOrWhiteSpace(credentials.ApiSecret))
                 rest.ApiCredentials = new ToobitCredentials(credentials.ApiKey, credentials.ApiSecret);
-            if (!string.IsNullOrWhiteSpace(credentials.BaseUrl))
-                rest.Environment = ToobitEnvironment.CreateCustom("custom", credentials.BaseUrl, credentials.BaseUrl);
+            if (environment is not null)
+                rest.Environment = environment;
         });
 
         _socket = new ToobitSocketClient(socket =>
         {
             if (!string.IsNullOrWhiteSpace(credentials.ApiKey) && !string.IsNullOrWhiteSpace(credentials.ApiSecret))
                 socket.ApiCredentials = new ToobitCredentials(credentials.ApiKey, credentials.ApiSecret);
-            if (!string.IsNullOrWhiteSpace(credentials.BaseUrl))
-                socket.Environment = ToobitEnvironment.CreateCustom("custom", credentials.BaseUrl, credentials.BaseUrl);
+            if (environment is not null)
+                socket.Environment = environment;
         });
 
         if (string.IsNullOrWhiteSpace(credentials.ApiKey) || string.IsNullOrWhiteSpace(credentials.ApiSecret))
             _logger.LogWarning("Toobit API credentials are not configured; only public endpoints will work");
+    }
+
+    /// <summary>
+    /// Builds a custom environment only when a URL override is configured.
+    /// Previously the REST https:// base URL was also used as the WebSocket
+    /// address, which broke every stream (including user data) whenever
+    /// BaseUrl was set.
+    /// </summary>
+    private static ToobitEnvironment? CreateEnvironment(ToobitCredentialsOptions credentials)
+    {
+        var hasRest = !string.IsNullOrWhiteSpace(credentials.BaseUrl);
+        var hasSocket = !string.IsNullOrWhiteSpace(credentials.SocketUrl);
+        if (!hasRest && !hasSocket)
+            return null;
+
+        var rest = hasRest ? credentials.BaseUrl!.TrimEnd('/') : ToobitApiAddresses.Default.RestClientAddress;
+        var socket = hasSocket ? credentials.SocketUrl!.TrimEnd('/') : ToobitApiAddresses.Default.SocketClientAddress;
+        return ToobitEnvironment.CreateCustom("custom", rest, socket);
     }
 
     // ----- Spot market data -----

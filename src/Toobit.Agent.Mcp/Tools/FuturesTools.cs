@@ -121,10 +121,10 @@ public sealed class FuturesTools : McpToolBase
             if (!TryResolveOrderType(order.OrderType, order.PriceType, order.StopPrice, order.TimeInForce, out _, out var priceType, out var tif, out var error))
                 return Fail(error);
 
-            if (!ToobitEnumParser.TryParseFuturesOrderType(order.OrderType, out var requestType))
-                requestType = order.OrderType.Equals("MARKET", StringComparison.OrdinalIgnoreCase)
-                    ? FuturesOrderType.Market
-                    : FuturesOrderType.Limit;
+            // Toobit only accepts type LIMIT/STOP on new orders; a market order is
+            // LIMIT + priceType MARKET (same as futures_place_order and the official
+            // Toobit.Net shared adapter). Sending type "Market" was rejected.
+            var requestType = FuturesOrderType.Limit;
 
             requests.Add(new ToobitFuturesOrderRequest
             {

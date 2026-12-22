@@ -23,7 +23,7 @@ public sealed class SystemTools : McpToolBase
             name = Options.Mcp.ServerName,
             version = Options.Mcp.ServerVersion,
             library = "Toobit.Net",
-            libraryVersion = "4.9.0",
+            libraryVersion = "4.11.0",
             readOnly = IsReadOnly,
             authenticated = IsAuthenticated,
             modules = new[] { "market", "spot", "futures", "account", "system", "trade" },
