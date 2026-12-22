@@ -120,9 +120,10 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | Section | Key | Description |
 |---|---|---|
 | `Toobit` | `ApiKey` / `ApiSecret` | Toobit credentials |
-| `Toobit` | `BaseUrl` | Optional custom REST/WebSocket base URL |
+| `Toobit` | `BaseUrl` | Optional custom REST base URL |
+| `Toobit` | `SocketUrl` | Optional custom WebSocket URL (defaults to the official `wss://stream.toobit.com`) |
 | `Llm` | `Provider` | `openai`, `azure`, `ollama`, `custom` |
-| `Llm` | `Model` / `ApiKey` / `Endpoint` | LLM connection |
+| `Llm` | `Model` / `ApiKey` / `Endpoint` | LLM connection. `custom` and `ollama` use any OpenAI-compatible `Endpoint`; `openai` also accepts an `Endpoint` override |
 | `Autonomous` | `Enabled` | Enable the background decision loop |
 | `Autonomous` | `WatchSymbols` | Spot or USDT-M futures symbols to monitor |
 | `Autonomous` | `SystemPrompt` | Strategy instructions |
