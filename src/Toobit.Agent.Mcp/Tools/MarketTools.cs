@@ -191,7 +191,7 @@ public sealed class MarketTools : McpToolBase
         if (!info.Success)
             return Format(info);
 
-        var contract = info.Data?.ContractSymbols.FirstOrDefault(c =>
+        var contract = info.Data?.ContractSymbols?.FirstOrDefault(c =>
             string.Equals(c.Symbol, symbol, StringComparison.OrdinalIgnoreCase));
 
         return contract is null
