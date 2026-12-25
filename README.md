@@ -77,41 +77,52 @@ dotnet build
 
 ### Android / Termux
 
-Termux's `dotnet` package is often incomplete: the host fails with
-`Error: [/data/data/com.termux/files/usr/lib/dotnet/host/fxr] does not exist`
-because that installation has no `host/fxr` directory. Install the official
-SDK into your home directory instead and point `DOTNET_ROOT` at it:
+Do **not** install .NET directly in Termux. Termux uses Android's Bionic libc,
+while the official SDK binaries need glibc (`/lib/ld-linux-aarch64.so.1`), so
+they cannot execute there at all:
+
+- Termux's own `dotnet` package is incomplete and fails with
+  `Error: [/data/data/com.termux/files/usr/lib/dotnet/host/fxr] does not exist`.
+- Running `dotnet-install.sh` in Termux extracts the files, but the binary
+  then fails with `bash: .../.dotnet/dotnet: cannot execute: required file not found`.
+
+Run a normal Linux userland with proot-distro instead. From Termux:
 
 ```bash
+pkg install -y proot-distro git curl
+proot-distro install debian
+proot-distro login debian
+```
+
+Inside the Debian session, install the SDK with the official install script
+(it works there because Debian has glibc), clone the repo, and build:
+
+```bash
+apt update && apt install -y curl git libicu-dev
+
 curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir $HOME/.dotnet
 
 export DOTNET_ROOT=$HOME/.dotnet
 export PATH=$DOTNET_ROOT:$PATH
-hash -r   # forget the old dotnet lookup result
-```
+echo 'export DOTNET_ROOT=$HOME/.dotnet' >> ~/.bashrc
+echo 'export PATH=$DOTNET_ROOT:$PATH' >> ~/.bashrc
 
-Verify the installation, then build:
-
-```bash
-which dotnet
-ls $DOTNET_ROOT/host/fxr
 dotnet --info
+git clone https://github.com/qezawat-a/Toobit.Agent.git ~/Toobit.Agent
 cd ~/Toobit.Agent
 dotnet restore
 dotnet build
 ```
 
-If the official SDK still refuses to run under Termux's libc, use a normal
-Linux userland instead:
+Notes:
 
-```bash
-pkg install proot-distro
-proot-distro install debian
-proot-distro login debian
-apt update && apt install -y dotnet-sdk-9.0
-cd ~/Toobit.Agent && dotnet build
-```
+- Each `proot-distro login debian` starts a fresh shell; the `.bashrc` lines
+  above restore `DOTNET_ROOT`/`PATH` automatically, and the SDK stays installed
+  in the container between sessions.
+- The copy cloned on the Termux side (`~/Toobit.Agent` in Termux) is a
+  different directory from the one inside Debian (`/root/Toobit.Agent`);
+  clone/build inside Debian as shown above.
 
 ## Run the MCP server
 
