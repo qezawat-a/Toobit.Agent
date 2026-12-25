@@ -189,13 +189,13 @@ Telegram bot + autonomous loop + MCP stdio all run in the default host:
 
 ```bash
 # After the Release build in Step 3:
-dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
 
 # …or build-and-run in one step:
-dotnet run --project src/Toobit.Agent.Host -c Release
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet run --project src/Toobit.Agent.Host -c Release
 
 # Interactive CLI chat instead of Telegram/MCP background mode:
-dotnet run --project src/Toobit.Agent.Host -c Release -- --cli
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet run --project src/Toobit.Agent.Host -c Release -- --cli
 ```
 
 Docker alternative (uses the repo `Dockerfile`; put the Step 4 variables in an
