@@ -179,6 +179,11 @@ export Agent__Toobit__ApiSecret=...
 export Agent__Autonomous__Enabled=true
 ```
 
+> **Containers (Railway, Enzo, …):** if your panel does not accept
+> double-underscore names, use the classic `TELEGRAM_*` names for Telegram
+> (see the Telegram section below) — they map to the same settings. LLM and
+> Toobit settings still use the `Agent__*` names above.
+
 Never commit these values — keep them in your shell environment, a systemd
 `EnvironmentFile`, your container orchestrator's secrets, or an untracked
 local env file.
@@ -302,11 +307,21 @@ Start the bot (the default host also starts the autonomous loop and MCP stdio):
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
 ```
 
-The classic `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`,
-`TELEGRAM_API_URL` and `TELEGRAM_PROXY` environment variables are accepted as
-fallbacks too. If Telegram is filtered on your network, set
-`Agent__Telegram__Proxy` (or `TELEGRAM_PROXY`) or a Bot API mirror in
-`Agent__Telegram__ApiUrl`.
+Prefer the classic names in container dashboards (Railway, Enzo, and similar
+panels) where double-underscore `Agent__*` names are awkward or do not work —
+they are accepted as fallbacks for the Telegram settings:
+
+```bash
+export TELEGRAM_BOT_TOKEN=123456:ABC...
+export TELEGRAM_ALLOWED_USER_IDS=123456789
+# Optional:
+export TELEGRAM_API_URL=https://api.telegram.org
+export TELEGRAM_PROXY=http://host:port
+```
+
+If both forms are set, `Agent__*` takes precedence. If Telegram is filtered on
+your network, set `TELEGRAM_PROXY` (or `Agent__Telegram__Proxy`) or a Bot API
+mirror in `Agent__Telegram__ApiUrl`.
 
 Bot commands: `/help`, `/status` (spot/futures balances + open positions),
 `/reset` (clear conversation), `/id` (show your Telegram user ID).
