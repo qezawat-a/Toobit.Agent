@@ -1,0 +1,20 @@
+{
+  "name": "toobit-telegram-bot",
+  "version": "1.0.0",
+  "description": "Telegram webhook bot for Toobit market data, running on Enzonic Deploy",
+  "main": "index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "express": "^5.0.1",
+    "ws": "^8.18.0"
+  },
+  "keywords": ["toobit", "telegram", "bot", "enzonic"],
+  "license": "MIT"
+}
