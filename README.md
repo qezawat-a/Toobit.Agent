@@ -64,9 +64,7 @@ AI client (Claude / Cursor / any MCP client)
 
 ## Requirements
 
-- **.NET 10 SDK** (current SDK; the projects target `net9.0` — the 10.0 SDK
-  builds them, restoring the 9.0 reference pack from NuGet, and the built app
-  runs on the 10.0 runtime)
+- **.NET 11 SDK** (the projects target `net11.0`)
 - **System libraries** the .NET runtime links against: glibc, ICU (`libicu`),
   C++ runtime (`libstdc++` / `gcc-libs`), zlib, OpenSSL, Kerberos (`krb5-libs`,
   RHEL-family only), CA certificates — installed in Step 1 below
@@ -107,23 +105,22 @@ sudo pacman -Syu --needed ca-certificates curl git tar icu gcc-libs zlib openssl
 
 Drop `sudo` when running as root (most containers and proot-distro sessions).
 
-### Step 2 — Install the .NET 10 SDK
+### Step 2 — Install the .NET 11 SDK
 
-Pick **one** option. (The projects target `net9.0`; the 10.0 SDK builds them
-and the built app runs on the 10.0 runtime.)
+Pick **one** option.
 
-**Option A — distro package** (where your repos carry .NET 10):
+**Option A — distro package** (where your repos carry .NET 11):
 
 ```bash
 # Debian/Ubuntu (newer releases; needs the universe repo on Ubuntu)
-sudo apt install -y dotnet-sdk-10.0
+sudo apt install -y dotnet-sdk-11.0
 # Fedora
-sudo dnf install -y dotnet-sdk-10.0
-# Arch (current SDK; builds this net9.0 solution and downloads the 9.0 targeting pack)
+sudo dnf install -y dotnet-sdk-11.0
+# Arch
 sudo pacman -S dotnet-sdk
 ```
 
-If your package manager cannot find a 10.0 SDK (common on RHEL-family and older
+If your package manager cannot find an 11.0 SDK (common on RHEL-family and older
 Debian/Ubuntu), use Option B — it works on every glibc distro:
 
 **Option B — official install script** (per-user install, no root needed):
@@ -154,7 +151,7 @@ export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME=
 ```
 
 The host reads `appsettings.json` from its **output directory**
-(`src/Toobit.Agent.Host/bin/Release/net9.0/`), and `dotnet build` copies it
+(`src/Toobit.Agent.Host/bin/Release/net11.0/`), and `dotnet build` copies it
 there — rebuild after editing `src/Toobit.Agent.Host/appsettings.json`, or
 prefer environment variables (Step 4) so no rebuild is needed.
 
@@ -194,7 +191,7 @@ Telegram bot + autonomous loop + MCP stdio all run in the default host:
 
 ```bash
 # After the Release build in Step 3:
-export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll
 
 # …or build-and-run in one step:
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet run --project src/Toobit.Agent.Host -c Release
@@ -304,7 +301,7 @@ export Agent__Telegram__AllowedUserIds=123456789
 Start the bot (the default host also starts the autonomous loop and MCP stdio):
 
 ```bash
-export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll
 ```
 
 Prefer the classic names in container dashboards (Railway, Enzo, and similar
