@@ -64,8 +64,9 @@ AI client (Claude / Cursor / any MCP client)
 
 ## Requirements
 
-- **.NET 9 SDK** (to build) — a framework-dependent build needs only the .NET 9
-  *runtime* to run (`dotnet publish` output, Docker image)
+- **.NET 10 SDK** (current SDK; the projects target `net9.0` — the 10.0 SDK
+  builds them, restoring the 9.0 reference pack from NuGet, and the built app
+  runs on the 10.0 runtime)
 - **System libraries** the .NET runtime links against: glibc, ICU (`libicu`),
   C++ runtime (`libstdc++` / `gcc-libs`), zlib, OpenSSL, Kerberos (`krb5-libs`,
   RHEL-family only), CA certificates — installed in Step 1 below
@@ -106,29 +107,30 @@ sudo pacman -Syu --needed ca-certificates curl git tar icu gcc-libs zlib openssl
 
 Drop `sudo` when running as root (most containers and proot-distro sessions).
 
-### Step 2 — Install the .NET 9 SDK
+### Step 2 — Install the .NET 10 SDK
 
-Pick **one** option.
+Pick **one** option. (The projects target `net9.0`; the 10.0 SDK builds them
+and the built app runs on the 10.0 runtime.)
 
-**Option A — distro package** (where your repos carry .NET 9):
+**Option A — distro package** (where your repos carry .NET 10):
 
 ```bash
-# Debian/Ubuntu (Ubuntu 24.04+ / Debian 13+; needs the universe repo on Ubuntu)
-sudo apt install -y dotnet-sdk-9.0
+# Debian/Ubuntu (newer releases; needs the universe repo on Ubuntu)
+sudo apt install -y dotnet-sdk-10.0
 # Fedora
-sudo dnf install -y dotnet-sdk-9.0
+sudo dnf install -y dotnet-sdk-10.0
 # Arch (current SDK; builds this net9.0 solution and downloads the 9.0 targeting pack)
 sudo pacman -S dotnet-sdk
 ```
 
-If your package manager cannot find a 9.0 SDK (common on RHEL-family and older
+If your package manager cannot find a 10.0 SDK (common on RHEL-family and older
 Debian/Ubuntu), use Option B — it works on every glibc distro:
 
 **Option B — official install script** (per-user install, no root needed):
 
 ```bash
 curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-bash /tmp/dotnet-install.sh --channel 9.0 --install-dir "$HOME/.dotnet"
+bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
 
 # Put dotnet on PATH for this shell and future shells:
 export DOTNET_ROOT="$HOME/.dotnet"
@@ -137,13 +139,13 @@ echo 'export DOTNET_ROOT="$HOME/.dotnet"' >> ~/.bashrc
 echo 'export PATH="$DOTNET_ROOT:$PATH"' >> ~/.bashrc
 source ~/.bashrc   # or open a new shell
 
-which dotnet && dotnet --list-sdks   # verify: should show a 9.0.x SDK
+which dotnet && dotnet --list-sdks   # verify: should show a 10.0.x SDK
 ```
 
 Prefer not to download to a file first? The piped one-liner does the same:
 
 ```bash
-curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 9.0 --install-dir "$HOME/.dotnet"
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --install-dir "$HOME/.dotnet"
 ```
 
 Notes:
@@ -262,7 +264,7 @@ SDK with the official install script, clone the repo, and build:
 
 ```bash
 curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-bash /tmp/dotnet-install.sh --channel 9.0 --install-dir $HOME/.dotnet
+bash /tmp/dotnet-install.sh --channel 10.0 --install-dir $HOME/.dotnet
 
 export DOTNET_ROOT=$HOME/.dotnet
 export PATH=$DOTNET_ROOT:$PATH
