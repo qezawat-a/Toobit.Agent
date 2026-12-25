@@ -178,12 +178,32 @@ export Agent__Toobit__ApiSecret=...
 
 # Background autonomous loop (optional):
 export Agent__Autonomous__Enabled=true
+export Agent__Autonomous__IntervalSeconds=30         # cycle interval (default 30)
+export Agent__Autonomous__WatchSymbols="BTC-SWAP-USDT,ETH-SWAP-USDT"
+# export Agent__Autonomous__SystemPrompt="..."        # strategy prompt (default in appsettings.json)
+
+# Other tuning (optional — all default to appsettings.json values):
+export Agent__Llm__Temperature=0.2                   # default 0.2
+export Agent__Llm__MaxTokens=4096                    # default 4096
+# export Agent__Llm__Organization=...                # OpenAI org/project id
+export Agent__Mcp__Enabled=false                     # true = MCP stdio server (local clients only)
+export Agent__Mcp__ReadOnly=false                    # true = block every write/trading tool
+export Agent__Chat__MaxHistoryMessages=20            # default 20
+export Agent__Telegram__PollTimeoutSeconds=30        # long-poll timeout 0-50 (default 30)
+# export Agent__Telegram__Enabled=true               # default true
+# export Agent__Telegram__ApiUrl=https://api.telegram.org   # Bot API mirror
+# export Agent__Telegram__Proxy=http://host:port     # HTTP(S) proxy for Telegram
+# export Agent__Toobit__BaseUrl=...                  # custom REST base URL
+# export Agent__Toobit__SocketUrl=...                # custom WebSocket URL
 ```
 
-> **Containers (Railway, Enzo, …):** if your panel does not accept
-> double-underscore names, use the classic `TELEGRAM_*` names for Telegram
-> (see the Telegram section below) — they map to the same settings. LLM and
-> Toobit settings still use the `Agent__*` names above.
+> **Containers (Railway, Enzo, …):** only the four Telegram settings have
+> classic `TELEGRAM_*` fallback names (`TELEGRAM_BOT_TOKEN`,
+> `TELEGRAM_ALLOWED_USER_IDS`, `TELEGRAM_API_URL`, `TELEGRAM_PROXY`). Every
+> other setting — LLM, Toobit, Autonomous, Chat, MCP, including
+> `Temperature`, `MaxTokens`, `IntervalSeconds`, `WatchSymbols`,
+> `MaxHistoryMessages`, `PollTimeoutSeconds` — must use the `Agent__*` names
+> shown above (double underscores, e.g. `Agent__Llm__Temperature`).
 
 Never commit these values — keep them in your shell environment, a systemd
 `EnvironmentFile`, your container orchestrator's secrets, or an untracked
@@ -378,11 +398,16 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | `Toobit` | `SocketUrl` | Optional custom WebSocket URL (defaults to the official `wss://stream.toobit.com`) |
 | `Llm` | `Provider` | `openai`, `azure`, `ollama`, `custom` |
 | `Llm` | `Model` / `ApiKey` / `Endpoint` | LLM connection. `custom` and `ollama` use any OpenAI-compatible `Endpoint`; `openai` also accepts an `Endpoint` override |
+| `Llm` | `Organization` | Optional OpenAI organization/project id |
+| `Llm` | `Temperature` | Sampling temperature (default `0.2`) |
+| `Llm` | `MaxTokens` | Max response tokens (default `4096`) |
 | `Autonomous` | `Enabled` | Enable the background decision loop |
+| `Autonomous` | `IntervalSeconds` | Seconds between decision cycles (default `30`) |
 | `Autonomous` | `WatchSymbols` | Spot or USDT-M futures symbols to monitor |
 | `Autonomous` | `SystemPrompt` | Strategy instructions |
 | `Mcp` | `Enabled` | Enable the MCP stdio server |
 | `Mcp` | `ReadOnly` | Disable all write tools |
+| `Mcp` | `ServerName` / `ServerVersion` | Name/version reported to MCP clients |
 | `Chat` | `MaxHistoryMessages` | Previous messages kept per conversation (default 20) |
 | `Telegram` | `Enabled` / `BotToken` | Enable the Telegram bot and set the @BotFather token |
 | `Telegram` | `AllowedUserIds` | Comma-separated allowed Telegram user IDs (empty = first user becomes owner) |
