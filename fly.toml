@@ -1,0 +1,19 @@
+app = "toobit-agent"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  Agent__Mcp__Enabled = "false"
+  DOTNET_ENVIRONMENT = "Production"
+  Agent__Autonomous__IntervalSeconds = "15"
+  Agent__Llm__Temperature = "0.8"
+  Agent__Llm__MaxTokens = "32768"
+  Agent__Chat__MaxHistoryMessages = "50"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
