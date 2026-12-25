@@ -129,24 +129,9 @@ Debian/Ubuntu), use Option B — it works on every glibc distro:
 **Option B — official install script** (per-user install, no root needed):
 
 ```bash
-curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
-
-# Put dotnet on PATH for this shell and future shells:
-export DOTNET_ROOT="$HOME/.dotnet"
-export PATH="$DOTNET_ROOT:$PATH"
-echo 'export DOTNET_ROOT="$HOME/.dotnet"' >> ~/.bashrc
-echo 'export PATH="$DOTNET_ROOT:$PATH"' >> ~/.bashrc
-source ~/.bashrc   # or open a new shell
-
-which dotnet && dotnet --list-sdks   # verify: should show a 10.0.x SDK
+curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
 ```
 
-Prefer not to download to a file first? The piped one-liner does the same:
-
-```bash
-curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --install-dir "$HOME/.dotnet"
-```
 
 Notes:
 
@@ -154,17 +139,16 @@ Notes:
   `sudo`, then `export PATH="$PATH:/usr/share/dotnet"`.
 - If `dotnet` is still `command not found` after a distro-package install, add
   `export PATH="$PATH:/usr/share/dotnet"` to `~/.bashrc`.
-- Inside `proot-distro`, each `login` starts a fresh shell — the `~/.bashrc`
-  lines above restore `DOTNET_ROOT`/`PATH` automatically, and the SDK stays
-  installed in the distro between sessions.
+- Inside `proot-distro`, each `login` starts a fresh shell — add the `PATH`
+  export from Step 3 to `~/.bashrc` so `dotnet` is found automatically; the SDK
+  stays installed in the distro between sessions.
 
 ### Step 3 — Clone and build
 
 ```bash
 git clone https://github.com/qezawat-a/Toobit.Agent.git
 cd Toobit.Agent
-dotnet restore
-dotnet build -c Release
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet restore && dotnet build -c Release
 ```
 
 The host reads `appsettings.json` from its **output directory**
@@ -263,26 +247,18 @@ Then, in either distro (it works there because they have glibc), install the
 SDK with the official install script, clone the repo, and build:
 
 ```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-bash /tmp/dotnet-install.sh --channel 10.0 --install-dir $HOME/.dotnet
+curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
 
-export DOTNET_ROOT=$HOME/.dotnet
-export PATH=$DOTNET_ROOT:$PATH
-echo 'export DOTNET_ROOT=$HOME/.dotnet' >> ~/.bashrc
-echo 'export PATH=$DOTNET_ROOT:$PATH' >> ~/.bashrc
-
-dotnet --info
 git clone https://github.com/qezawat-a/Toobit.Agent.git ~/Toobit.Agent
 cd ~/Toobit.Agent
-dotnet restore
-dotnet build
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet restore && dotnet build -c Release
 ```
 
 Notes:
 
-- Each `proot-distro login debian` starts a fresh shell; the `.bashrc` lines
-  above restore `DOTNET_ROOT`/`PATH` automatically, and the SDK stays installed
-  in the container between sessions.
+- Each `proot-distro login debian` starts a fresh shell; add the `PATH` export
+  from the build command above to `~/.bashrc` so `dotnet` is found
+  automatically. The SDK stays installed in the container between sessions.
 - The copy cloned on the Termux side (`~/Toobit.Agent` in Termux) is a
   different directory from the one inside the distro (`/root/Toobit.Agent`);
   clone/build inside the distro as shown above.
