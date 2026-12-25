@@ -129,7 +129,7 @@ Debian/Ubuntu), use Option B — it works on every glibc distro:
 curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir "$HOME/.dotnet"
 ```
 
-````
+```
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet restore && dotnet build -c Release
 ```
 
