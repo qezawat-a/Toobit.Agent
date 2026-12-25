@@ -296,6 +296,12 @@ export Agent__Telegram__BotToken=123456:ABC...
 export Agent__Telegram__AllowedUserIds=123456789
 ```
 
+Start the bot (the default host also starts the autonomous loop and MCP stdio):
+
+```bash
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
+```
+
 The classic `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`,
 `TELEGRAM_API_URL` and `TELEGRAM_PROXY` environment variables are accepted as
 fallbacks too. If Telegram is filtered on your network, set
