@@ -1,0 +1,30 @@
+services:
+  - type: worker
+    name: toobit-agent
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: 0.5c-512mb
+    envVars:
+      # Background workers have no stdio client; the MCP server transport is
+      # only useful locally. Telegram bot + autonomous loop run instead.
+      - key: Agent__Mcp__Enabled
+        value: "false"
+      # Secrets / operator-specific values: prompted at first sync, never
+      # committed to git. Keep them in the Render Dashboard (Environment).
+      - key: Agent__Telegram__BotToken
+        sync: false
+      - key: Agent__Telegram__AllowedUserIds
+        sync: false
+      - key: Agent__Llm__Endpoint
+        sync: false
+      - key: Agent__Llm__ApiKey
+        sync: false
+      - key: Agent__Llm__Model
+        sync: false
+      - key: Agent__Autonomous__Enabled
+        sync: false
+      - key: Agent__Toobit__ApiKey
+        sync: false
+      - key: Agent__Toobit__ApiSecret
+        sync: false
