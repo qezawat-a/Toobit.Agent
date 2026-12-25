@@ -155,6 +155,43 @@ dotnet run --project src/Toobit.Agent.Host
 
 Logs are written to **stderr** so stdout stays a clean MCP stdio channel.
 
+## Talk to the agent (Telegram / CLI)
+
+The agent can chat with you interactively using the same LLM, Trading plugin,
+system prompt and long-term memory as the autonomous loop.
+
+### Telegram bot
+
+Create a bot with @BotFather and set its token:
+
+```bash
+export Agent__Telegram__BotToken=123456:ABC...
+# Optional allow-list (comma-separated Telegram user IDs). If empty, the first
+# person who messages the bot becomes its permanent owner.
+export Agent__Telegram__AllowedUserIds=123456789
+```
+
+The classic `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`,
+`TELEGRAM_API_URL` and `TELEGRAM_PROXY` environment variables are accepted as
+fallbacks too. If Telegram is filtered on your network, set
+`Agent__Telegram__Proxy` (or `TELEGRAM_PROXY`) or a Bot API mirror in
+`Agent__Telegram__ApiUrl`.
+
+Bot commands: `/help`, `/status` (spot/futures balances + open positions),
+`/reset` (clear conversation), `/id` (show your Telegram user ID).
+Conversations are stored per chat under `~/.toobit-agent/chats`.
+The bot only answers private chats from authorized users.
+
+### Local CLI chat
+
+```bash
+dotnet run --project src/Toobit.Agent.Host -- --cli
+```
+
+Type messages directly in the terminal. Use `/reset` to clear the
+conversation and `/exit` (or Ctrl-D) to quit. CLI mode does not start the MCP
+stdio server or the background channels.
+
 ### Claude Desktop / Cursor MCP configuration
 
 ```json
@@ -199,6 +236,11 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | `Autonomous` | `SystemPrompt` | Strategy instructions |
 | `Mcp` | `Enabled` | Enable the MCP stdio server |
 | `Mcp` | `ReadOnly` | Disable all write tools |
+| `Chat` | `MaxHistoryMessages` | Previous messages kept per conversation (default 20) |
+| `Telegram` | `Enabled` / `BotToken` | Enable the Telegram bot and set the @BotFather token |
+| `Telegram` | `AllowedUserIds` | Comma-separated allowed Telegram user IDs (empty = first user becomes owner) |
+| `Telegram` | `ApiUrl` / `Proxy` | Optional Bot API mirror / HTTP(S) proxy |
+| `Telegram` | `PollTimeoutSeconds` | Long-polling timeout, 0-50 (default 30) |
 
 Prefer environment variables for credentials:
 

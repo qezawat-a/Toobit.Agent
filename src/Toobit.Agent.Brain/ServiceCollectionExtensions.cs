@@ -13,9 +13,11 @@ public static class ServiceCollectionExtensions
     /// <summary>
     /// Registers the autonomous agent + Kernel with TradingPlugin (real function-calling).
     /// </summary>
-    public static IServiceCollection AddToobitBrain(this IServiceCollection services)
+    public static IServiceCollection AddToobitBrain(this IServiceCollection services, bool registerBackgroundServices = true)
     {
         services.AddSingleton<MemoryStore>();
+        services.AddSingleton<ChatHistoryStore>();
+        services.AddSingleton<ChatService>();
         services.AddSingleton<Kernel>(sp =>
         {
             var agentOptions = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
@@ -73,10 +75,14 @@ public static class ServiceCollectionExtensions
 
             var kernel = builder.Build();
 
-            if (agentOptions.Autonomous.Enabled && kernel.Services.GetService(typeof(IChatCompletionService)) is null)
+            var telegramChatEnabled = agentOptions.Telegram.Enabled &&
+                !string.IsNullOrWhiteSpace(agentOptions.Telegram.BotToken);
+            if (registerBackgroundServices &&
+                (agentOptions.Autonomous.Enabled || telegramChatEnabled) &&
+                kernel.Services.GetService(typeof(IChatCompletionService)) is null)
             {
                 throw new InvalidOperationException(
-                    $"Autonomous agent is enabled but no chat completion service is registered for LLM provider '{opts.Provider}'. " +
+                    $"Chat is enabled (autonomous agent or Telegram bot) but no chat completion service is registered for LLM provider '{opts.Provider}'. " +
                     "Configure Agent:Llm with a supported provider and credentials, or register a custom IChatCompletionService.");
             }
 
@@ -90,7 +96,11 @@ public static class ServiceCollectionExtensions
             return kernel;
         });
 
-        services.AddHostedService<AutonomousAgentService>();
+        if (registerBackgroundServices)
+        {
+            services.AddHostedService<AutonomousAgentService>();
+            services.AddHostedService<TelegramBotService>();
+        }
         return services;
     }
 

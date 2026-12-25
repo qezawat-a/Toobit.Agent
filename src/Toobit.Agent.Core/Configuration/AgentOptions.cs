@@ -26,6 +26,16 @@ public sealed class AgentOptions
     /// MCP server settings.
     /// </summary>
     public McpOptions Mcp { get; set; } = new();
+
+    /// <summary>
+    /// Interactive chat settings (Telegram / CLI).
+    /// </summary>
+    public ChatOptions Chat { get; set; } = new();
+
+    /// <summary>
+    /// Telegram bot settings.
+    /// </summary>
+    public TelegramOptions Telegram { get; set; } = new();
 }
 
 public sealed class ToobitCredentialsOptions
@@ -187,4 +197,49 @@ public sealed class McpOptions
     /// MCP server's read-only mode).
     /// </summary>
     public bool ReadOnly { get; set; }
+}
+
+public sealed class ChatOptions
+{
+    /// <summary>
+    /// Number of previous user/assistant messages kept per conversation.
+    /// </summary>
+    public int MaxHistoryMessages { get; set; } = 20;
+}
+
+public sealed class TelegramOptions
+{
+    /// <summary>
+    /// Enable the Telegram bot. A bot token is also required.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Telegram bot token from @BotFather. May also be provided through the
+    /// TELEGRAM_BOT_TOKEN environment variable.
+    /// </summary>
+    public string BotToken { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Comma-separated Telegram user IDs allowed to chat. When empty, the first
+    /// user who messages the bot becomes its permanent owner.
+    /// May also be provided through TELEGRAM_ALLOWED_USER_IDS.
+    /// </summary>
+    public string AllowedUserIds { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional Telegram Bot API base URL (for mirrors). Defaults to
+    /// https://api.telegram.org. May also be provided through TELEGRAM_API_URL.
+    /// </summary>
+    public string? ApiUrl { get; set; }
+
+    /// <summary>
+    /// Optional HTTP/SOCKS proxy URL. May also be provided through TELEGRAM_PROXY.
+    /// </summary>
+    public string? Proxy { get; set; }
+
+    /// <summary>
+    /// Long-polling timeout in seconds passed to getUpdates (0-50).
+    /// </summary>
+    public int PollTimeoutSeconds { get; set; } = 30;
 }
