@@ -22,6 +22,7 @@ public sealed class AutonomousAgentService : BackgroundService
     private readonly ILogger<AutonomousAgentService> _logger;
     private readonly IOptions<AgentOptions> _options;
     private readonly IExchangeService _exchange;
+    private readonly MemoryStore _memory;
     private readonly Kernel _kernel;
 
     private bool IsAuthenticated =>
@@ -32,11 +33,13 @@ public sealed class AutonomousAgentService : BackgroundService
         ILogger<AutonomousAgentService> logger,
         IOptions<AgentOptions> options,
         IExchangeService exchange,
+        MemoryStore memory,
         Kernel kernel)
     {
         _logger = logger;
         _options = options;
         _exchange = exchange;
+        _memory = memory;
         _kernel = kernel;
     }
 
@@ -57,7 +60,7 @@ public sealed class AutonomousAgentService : BackgroundService
 
         if (!_kernel.Plugins.Contains("Trading"))
         {
-            _kernel.Plugins.AddFromObject(new TradingPlugin(_exchange), "Trading");
+            _kernel.Plugins.AddFromObject(new TradingPlugin(_exchange, _memory), "Trading");
             _logger.LogInformation("TradingPlugin registered for function-calling.");
         }
 
@@ -194,7 +197,12 @@ public sealed class AutonomousAgentService : BackgroundService
         var accountJson = await BuildAccountSummaryAsync(ct);
         var history = new ChatHistory();
 
-        history.AddSystemMessage(auto.SystemPrompt + """
+        var notes = _memory.FormatNotes();
+        var systemPrompt = auto.SystemPrompt.Contains("{notes}")
+            ? auto.SystemPrompt.Replace("{notes}", notes)
+            : auto.SystemPrompt + $"\n\nUSER NOTES (long-term memory):\n{notes}";
+
+        history.AddSystemMessage(systemPrompt + """
 
 You have access to the Trading plugin functions. Use them when you need more data or want to execute trades.
 Always prefer calling tools rather than guessing prices or positions.

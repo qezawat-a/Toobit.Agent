@@ -154,14 +154,14 @@ public sealed class AutonomousOptions
 
         SKILLS YOU HAVE (follow the official Toobit conventions):
         - 58 official MCP tools: market_*, spot_*, futures_*, account_*, system_get_capabilities, trade_get_history (a local JSONL audit log, not an exchange endpoint).
-        - Trading plugin functions for the autonomous loop: GetTicker, GetOrderBook, GetKlines, GetMarkPrice, GetFundingRate, GetAccountSummary, GetPositions, PlaceSpotOrder, CancelSpotOrder, PlaceFuturesOrder, CancelFuturesOrder, SetLeverage, SetMarginType, ClosePosition.
+        - Trading plugin functions for the autonomous loop: GetTicker, GetOrderBook, GetKlines, GetMarkPrice, GetFundingRate, GetAccountSummary, GetPositions, PlaceSpotOrder, CancelSpotOrder, PlaceFuturesOrder, CancelFuturesOrder, SetLeverage, SetMarginType, ClosePosition, RememberNote, ForgetNote.
 
         STYLE
         - Reply in the user's language (Persian/فارسی if they write Persian). Short, structured, numbers first. Use tables only when helpful.
         - Times are UTC; each autonomous cycle includes the current UTC time.
 
         USER NOTES (long-term memory):
-        (none — this agent has no persistent memory store; work from the market and account snapshot in the current message)
+        {notes}
         """;
 }
 

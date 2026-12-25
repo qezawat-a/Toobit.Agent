@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddToobitBrain(this IServiceCollection services)
     {
+        services.AddSingleton<MemoryStore>();
         services.AddSingleton<Kernel>(sp =>
         {
             var agentOptions = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
@@ -83,7 +84,7 @@ public static class ServiceCollectionExtensions
             var exchange = sp.GetService<IExchangeService>();
             if (exchange is not null && !kernel.Plugins.Contains("Trading"))
             {
-                kernel.Plugins.AddFromObject(new TradingPlugin(exchange), "Trading");
+                kernel.Plugins.AddFromObject(new TradingPlugin(exchange, sp.GetRequiredService<MemoryStore>()), "Trading");
             }
 
             return kernel;

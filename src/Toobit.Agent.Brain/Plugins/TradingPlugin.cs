@@ -13,11 +13,32 @@ namespace Toobit.Agent.Brain.Plugins;
 public sealed class TradingPlugin
 {
     private readonly IExchangeService _exchange;
+    private readonly MemoryStore _memory;
 
-    public TradingPlugin(IExchangeService exchange)
+    public TradingPlugin(IExchangeService exchange, MemoryStore memory)
     {
         _exchange = exchange;
+        _memory = memory;
     }
+
+    // ----- Long-term memory -----
+
+    [KernelFunction, Description("Save a long-term note that is included in the system prompt of every future cycle.")]
+    public Task<string> RememberNoteAsync(
+        [Description("Short key for the note, e.g. 'user-risk' or 'btc-level'")] string key,
+        [Description("The note to remember")] string note,
+        CancellationToken ct = default)
+        => Task.FromResult(_memory.Remember(key, note)
+            ? $"Remembered: {key.Trim()}"
+            : ToobitResultFormatter.Error("A non-empty key and note are required"));
+
+    [KernelFunction, Description("Forget a previously remembered long-term note by key.")]
+    public Task<string> ForgetNoteAsync(
+        [Description("Key of the note to forget")] string key,
+        CancellationToken ct = default)
+        => Task.FromResult(_memory.Forget(key)
+            ? $"Forgotten: {key.Trim()}"
+            : ToobitResultFormatter.Error($"No remembered note with key '{key}'"));
 
     // ----- Market -----
 
