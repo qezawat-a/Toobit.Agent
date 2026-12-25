@@ -75,6 +75,44 @@ dotnet restore
 dotnet build
 ```
 
+### Android / Termux
+
+Termux's `dotnet` package is often incomplete: the host fails with
+`Error: [/data/data/com.termux/files/usr/lib/dotnet/host/fxr] does not exist`
+because that installation has no `host/fxr` directory. Install the official
+SDK into your home directory instead and point `DOTNET_ROOT` at it:
+
+```bash
+curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+bash /tmp/dotnet-install.sh --channel 9.0 --install-dir $HOME/.dotnet
+
+export DOTNET_ROOT=$HOME/.dotnet
+export PATH=$DOTNET_ROOT:$PATH
+hash -r   # forget the old dotnet lookup result
+```
+
+Verify the installation, then build:
+
+```bash
+which dotnet
+ls $DOTNET_ROOT/host/fxr
+dotnet --info
+cd ~/Toobit.Agent
+dotnet restore
+dotnet build
+```
+
+If the official SDK still refuses to run under Termux's libc, use a normal
+Linux userland instead:
+
+```bash
+pkg install proot-distro
+proot-distro install debian
+proot-distro login debian
+apt update && apt install -y dotnet-sdk-9.0
+cd ~/Toobit.Agent && dotnet build
+```
+
 ## Run the MCP server
 
 The host reads `appsettings.json` from its output directory, so it can be launched from anywhere:
