@@ -103,7 +103,7 @@ proot-distro login rockylinux                   # or: proot-distro login debian
 Inside the distro, install the SDK dependencies — on Rocky Linux:
 
 ```bash
-dnf install -y curl git icu openssl-libs krb5-libs libstdc++ zlib libgcc
+dnf install -y curl git ca-certificates glibc krb5-libs libgcc libicu libstdc++ openssl-libs tzdata
 ```
 
 or on Debian:
@@ -139,6 +139,11 @@ Notes:
 - The copy cloned on the Termux side (`~/Toobit.Agent` in Termux) is a
   different directory from the one inside the distro (`/root/Toobit.Agent`);
   clone/build inside the distro as shown above.
+- The Rocky image reference depends on your proot-distro version: classic
+  Termux builds accept `rockylinux:10.3.20261112` (login: `rockylinux`),
+  while proot-distro v5 is OCI-based and uses the Docker reference
+  `rockylinux/rockylinux:10` (login: `rockylinux`). Run
+  `proot-distro search rockylinux` to see what your version accepts.
 
 ## Run the MCP server
 
