@@ -96,8 +96,8 @@ distro (Rocky Linux and Debian both work) and log into it:
 ```bash
 pkg install -y proot-distro git curl
 
-proot-distro install rocky     # or: proot-distro install debian
-proot-distro login rocky       # or: proot-distro login debian
+proot-distro install rockylinux:10.3.20261112   # or: proot-distro install debian
+proot-distro login rockylinux                   # or: proot-distro login debian
 ```
 
 Inside the distro, install the SDK dependencies — on Rocky Linux:
