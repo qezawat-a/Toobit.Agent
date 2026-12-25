@@ -33,6 +33,12 @@ AI client (Claude / Cursor / any MCP client)
           Toobit Spot + USDT-M Futures
 ```
 
+## Enzonic Node.js Telegram bot
+
+The [`enzonic/`](enzonic/) directory contains a separate Node.js/Express webhook bot for public market data. Its ticker WebSocket feeds `/live`, cached `/price` responses, and LLM context only; it does not place or cancel orders, read/manage positions, or set TP/SL or trailing stops. Its `TOOBIT_API_KEY` and `TOOBIT_API_SECRET` variables are currently unused. See [`enzonic/README.md`](enzonic/README.md) for its actual environment variables and deployment instructions.
+
+Do not confuse that limited Node app with this .NET host: the .NET project has its own MCP/agent trading tools, including futures orders, position queries, and `futures_set_trading_stop` (TP/SL), plus private user-data WebSocket subscriptions when the autonomous service is enabled. Those stream callbacks currently log updates; they are not an event-driven trailing-stop or position-management engine. No trailing-stop operation was found in this repository.
+
 ## Official alignment
 
 - **Exchange library:** `Toobit.Net` `4.11.0` (latest official NuGet/repo release).
