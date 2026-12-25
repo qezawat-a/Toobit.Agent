@@ -161,6 +161,10 @@ prefer environment variables (Step 4) so no rebuild is needed.
 # Telegram bot (from @BotFather) — required for the Telegram bot:
 export Agent__Telegram__BotToken=123456:ABC...
 export Agent__Telegram__AllowedUserIds=123456789   # your Telegram user ID (optional)
+# Classic equivalents for container panels (Railway, Enzo, …) that do not
+# accept double-underscore names — uncomment and use these instead:
+# export TELEGRAM_BOT_TOKEN=123456:ABC...
+# export TELEGRAM_ALLOWED_USER_IDS=123456789
 
 # LLM — provider/model/key/endpoint (required for chat + autonomous loop):
 export Agent__Llm__Provider=custom                 # openai | azure | ollama | custom
