@@ -75,7 +75,11 @@ dotnet restore
 dotnet build
 ```
 
-### Android / Termux
+### Android / Termux — not supported natively (proot-distro required)
+
+**Android/Termux is not supported.** There is no supported way to run the
+.NET SDK directly in Termux — you must install a Linux distribution with
+`proot-distro` (e.g. Rocky Linux or Debian) and build inside it.
 
 Do **not** install .NET directly in Termux. Termux uses Android's Bionic libc,
 while the official SDK binaries need glibc (`/lib/ld-linux-aarch64.so.1`), so
@@ -86,20 +90,32 @@ they cannot execute there at all:
 - Running `dotnet-install.sh` in Termux extracts the files, but the binary
   then fails with `bash: .../.dotnet/dotnet: cannot execute: required file not found`.
 
-Run a normal Linux userland with proot-distro instead. From Termux:
+Run a normal Linux userland with proot-distro instead. From Termux, pick a
+distro (Rocky Linux and Debian both work) and log into it:
 
 ```bash
 pkg install -y proot-distro git curl
-proot-distro install debian
-proot-distro login debian
+
+proot-distro install rocky     # or: proot-distro install debian
+proot-distro login rocky       # or: proot-distro login debian
 ```
 
-Inside the Debian session, install the SDK with the official install script
-(it works there because Debian has glibc), clone the repo, and build:
+Inside the distro, install the SDK dependencies — on Rocky Linux:
+
+```bash
+dnf install -y curl git icu openssl-libs krb5-libs libstdc++ zlib libgcc
+```
+
+or on Debian:
 
 ```bash
 apt update && apt install -y curl git libicu-dev
+```
 
+Then, in either distro (it works there because they have glibc), install the
+SDK with the official install script, clone the repo, and build:
+
+```bash
 curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
 bash /tmp/dotnet-install.sh --channel 9.0 --install-dir $HOME/.dotnet
 
@@ -121,8 +137,8 @@ Notes:
   above restore `DOTNET_ROOT`/`PATH` automatically, and the SDK stays installed
   in the container between sessions.
 - The copy cloned on the Termux side (`~/Toobit.Agent` in Termux) is a
-  different directory from the one inside Debian (`/root/Toobit.Agent`);
-  clone/build inside Debian as shown above.
+  different directory from the one inside the distro (`/root/Toobit.Agent`);
+  clone/build inside the distro as shown above.
 
 ## Run the MCP server
 
