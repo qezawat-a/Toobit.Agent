@@ -64,16 +64,161 @@ AI client (Claude / Cursor / any MCP client)
 
 ## Requirements
 
-- .NET 9 SDK
-- Toobit API key + secret for account/trading tools (public market tools work without credentials)
-- Node.js only if you also want to run the embedded `toobit` CLI skills
+- **.NET 9 SDK** (to build) — a framework-dependent build needs only the .NET 9
+  *runtime* to run (`dotnet publish` output, Docker image)
+- **System libraries** the .NET runtime links against: glibc, ICU (`libicu`),
+  C++ runtime (`libstdc++` / `gcc-libs`), zlib, OpenSSL, Kerberos (`krb5-libs`,
+  RHEL-family only), CA certificates — installed in Step 1 below
+- **Toobit API key + secret** for account/trading tools (public market tools work
+  without credentials)
+- **An LLM** — OpenAI, Azure OpenAI, Ollama, or any OpenAI-compatible `custom`
+  endpoint (OpenRouter, DeepSeek, Groq, LM Studio, …) with model + API key
+- **Node.js only if** you also want to run the embedded `toobit` CLI skills
+- Docker is optional (alternative way to build/run, see Step 5)
 
-## Build
+## Installation
+
+Works the same on a bare-metal install, a VPS, a container (no `sudo` needed
+when you are already root), and inside a glibc Linux userland such as
+`proot-distro` / `chroot` (see the Termux section below — never install .NET
+directly in Android's Termux itself).
+
+### Step 1 — System dependencies
+
+**Debian / Ubuntu** (apt):
 
 ```bash
-dotnet restore
-dotnet build
+sudo apt update
+sudo apt install -y ca-certificates curl git tar libicu-dev libstdc++6 zlib1g libssl3
 ```
+
+**Fedora / RHEL / Rocky / AlmaLinux** (dnf):
+
+```bash
+sudo dnf install -y ca-certificates curl git glibc krb5-libs libgcc libicu libstdc++ openssl-libs tzdata zlib
+```
+
+**Arch Linux** (pacman):
+
+```bash
+sudo pacman -Syu --needed ca-certificates curl git tar icu gcc-libs zlib openssl
+```
+
+Drop `sudo` when running as root (most containers and proot-distro sessions).
+
+### Step 2 — Install the .NET 9 SDK
+
+Pick **one** option.
+
+**Option A — distro package** (where your repos carry .NET 9):
+
+```bash
+# Debian/Ubuntu (Ubuntu 24.04+ / Debian 13+; needs the universe repo on Ubuntu)
+sudo apt install -y dotnet-sdk-9.0
+# Fedora
+sudo dnf install -y dotnet-sdk-9.0
+# Arch (current SDK; builds this net9.0 solution and downloads the 9.0 targeting pack)
+sudo pacman -S dotnet-sdk
+```
+
+If your package manager cannot find a 9.0 SDK (common on RHEL-family and older
+Debian/Ubuntu), use Option B — it works on every glibc distro:
+
+**Option B — official install script** (per-user install, no root needed):
+
+```bash
+curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+bash /tmp/dotnet-install.sh --channel 9.0 --install-dir "$HOME/.dotnet"
+
+# Put dotnet on PATH for this shell and future shells:
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$DOTNET_ROOT:$PATH"
+echo 'export DOTNET_ROOT="$HOME/.dotnet"' >> ~/.bashrc
+echo 'export PATH="$DOTNET_ROOT:$PATH"' >> ~/.bashrc
+source ~/.bashrc   # or open a new shell
+
+which dotnet && dotnet --list-sdks   # verify: should show a 9.0.x SDK
+```
+
+Prefer not to download to a file first? The piped one-liner does the same:
+
+```bash
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 9.0 --install-dir "$HOME/.dotnet"
+```
+
+Notes:
+
+- System-wide script install: use `--install-dir /usr/share/dotnet` with
+  `sudo`, then `export PATH="$PATH:/usr/share/dotnet"`.
+- If `dotnet` is still `command not found` after a distro-package install, add
+  `export PATH="$PATH:/usr/share/dotnet"` to `~/.bashrc`.
+- Inside `proot-distro`, each `login` starts a fresh shell — the `~/.bashrc`
+  lines above restore `DOTNET_ROOT`/`PATH` automatically, and the SDK stays
+  installed in the distro between sessions.
+
+### Step 3 — Clone and build
+
+```bash
+git clone https://github.com/qezawat-a/Toobit.Agent.git
+cd Toobit.Agent
+dotnet restore
+dotnet build -c Release
+```
+
+The host reads `appsettings.json` from its **output directory**
+(`src/Toobit.Agent.Host/bin/Release/net9.0/`), and `dotnet build` copies it
+there — rebuild after editing `src/Toobit.Agent.Host/appsettings.json`, or
+prefer environment variables (Step 4) so no rebuild is needed.
+
+### Step 4 — Configure (environment variables)
+
+```bash
+# Telegram bot (from @BotFather) — required for the Telegram bot:
+export Agent__Telegram__BotToken=123456:ABC...
+export Agent__Telegram__AllowedUserIds=123456789   # your Telegram user ID (optional)
+
+# LLM — provider/model/key/endpoint (required for chat + autonomous loop):
+export Agent__Llm__Provider=custom                 # openai | azure | ollama | custom
+export Agent__Llm__Model=gpt-4o
+export Agent__Llm__ApiKey=...
+export Agent__Llm__Endpoint=https://api.example.com/v1   # required for custom/ollama/azure
+
+# Toobit account/trading (optional; public market tools work without):
+export Agent__Toobit__ApiKey=...
+export Agent__Toobit__ApiSecret=...
+
+# Background autonomous loop (optional):
+export Agent__Autonomous__Enabled=true
+```
+
+Never commit these values — keep them in your shell environment, a systemd
+`EnvironmentFile`, your container orchestrator's secrets, or an untracked
+local env file.
+
+### Step 5 — Start
+
+Telegram bot + autonomous loop + MCP stdio all run in the default host:
+
+```bash
+# After the Release build in Step 3:
+dotnet src/Toobit.Agent.Host/bin/Release/net9.0/Toobit.Agent.Host.dll
+
+# …or build-and-run in one step:
+dotnet run --project src/Toobit.Agent.Host -c Release
+
+# Interactive CLI chat instead of Telegram/MCP background mode:
+dotnet run --project src/Toobit.Agent.Host -c Release -- --cli
+```
+
+Docker alternative (uses the repo `Dockerfile`; put the Step 4 variables in an
+untracked `.env` file — never commit it):
+
+```bash
+docker build -t toobit-agent .
+docker run --rm --env-file .env toobit-agent
+```
+
+Logs go to **stderr**, so stdout stays a clean MCP stdio channel.
 
 ### Android / Termux — not supported natively (proot-distro required)
 
