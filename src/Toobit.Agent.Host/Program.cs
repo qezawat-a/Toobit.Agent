@@ -29,25 +29,63 @@ builder.Configuration
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true)
     .AddEnvironmentVariables();
 
-// Accept the classic Telegram environment variable names as fallbacks so an
-// existing Railway/Telegram setup can be reused without renaming variables.
+// Accept the classic LLM_/TELEGRAM_/AUTONOMOUS_/TOOBIT_/MCP_/CHAT_ environment
+// names as fallbacks so existing container panels (Railway, Enzonic, …) work
+// without renaming variables. Explicit Agent__* environment variables always
+// take precedence over these aliases.
 var legacyOverrides = new Dictionary<string, string?>();
+string ToEnvName(string configKey) => configKey.Replace(":", "__");
+bool HasExplicitAgentEnv(string configKey) =>
+    !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ToEnvName(configKey))) ||
+    !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ToEnvName(configKey) + "__0"));
 void MapLegacy(string envName, string configKey)
 {
-    if (!string.IsNullOrWhiteSpace(builder.Configuration[configKey]))
+    if (HasExplicitAgentEnv(configKey))
         return;
     var value = Environment.GetEnvironmentVariable(envName);
     if (!string.IsNullOrWhiteSpace(value))
         legacyOverrides[configKey] = value;
 }
+MapLegacy("TOOBIT_API_KEY", "Agent:Toobit:ApiKey");
+MapLegacy("TOOBIT_API_SECRET", "Agent:Toobit:ApiSecret");
+MapLegacy("TOOBIT_BASE_URL", "Agent:Toobit:BaseUrl");
+MapLegacy("TOOBIT_SOCKET_URL", "Agent:Toobit:SocketUrl");
+MapLegacy("LLM_PROVIDER", "Agent:Llm:Provider");
+MapLegacy("LLM_MODEL", "Agent:Llm:Model");
+MapLegacy("LLM_API_KEY", "Agent:Llm:ApiKey");
+MapLegacy("LLM_ENDPOINT", "Agent:Llm:Endpoint");
+MapLegacy("LLM_ORGANIZATION", "Agent:Llm:Organization");
+MapLegacy("LLM_TEMPERATURE", "Agent:Llm:Temperature");
+MapLegacy("LLM_MAX_TOKENS", "Agent:Llm:MaxTokens");
+MapLegacy("AUTONOMOUS_ENABLED", "Agent:Autonomous:Enabled");
+MapLegacy("AUTONOMOUS_INTERVAL_SECONDS", "Agent:Autonomous:IntervalSeconds");
+MapLegacy("AUTONOMOUS_WATCH_SYMBOLS", "Agent:Autonomous:WatchSymbols");
+MapLegacy("AUTONOMOUS_SYSTEM_PROMPT", "Agent:Autonomous:SystemPrompt");
+MapLegacy("MCP_ENABLED", "Agent:Mcp:Enabled");
+MapLegacy("MCP_READ_ONLY", "Agent:Mcp:ReadOnly");
+MapLegacy("CHAT_MAX_HISTORY_MESSAGES", "Agent:Chat:MaxHistoryMessages");
+MapLegacy("TELEGRAM_ENABLED", "Agent:Telegram:Enabled");
 MapLegacy("TELEGRAM_BOT_TOKEN", "Agent:Telegram:BotToken");
 MapLegacy("TELEGRAM_ALLOWED_USER_IDS", "Agent:Telegram:AllowedUserIds");
 MapLegacy("TELEGRAM_API_URL", "Agent:Telegram:ApiUrl");
 MapLegacy("TELEGRAM_PROXY", "Agent:Telegram:Proxy");
+MapLegacy("TELEGRAM_POLL_TIMEOUT_SECONDS", "Agent:Telegram:PollTimeoutSeconds");
 if (legacyOverrides.Count > 0)
     builder.Configuration.AddInMemoryCollection(legacyOverrides);
 
 builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentOptions.SectionName));
+
+// A comma/semicolon-separated WatchSymbols value (e.g. the classic
+// AUTONOMOUS_WATCH_SYMBOLS env var) does not bind to List<string> directly.
+var watchSymbolsRaw = builder.Configuration["Agent:Autonomous:WatchSymbols"];
+if (!string.IsNullOrWhiteSpace(watchSymbolsRaw))
+{
+    var parsedWatchSymbols = watchSymbolsRaw
+        .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .ToList();
+    if (parsedWatchSymbols.Count > 0)
+        builder.Services.PostConfigure<AgentOptions>(options => options.Autonomous.WatchSymbols = parsedWatchSymbols);
+}
 
 // Logging (stderr, so stdout stays clean for MCP stdio)
 builder.Logging.ClearProviders();
