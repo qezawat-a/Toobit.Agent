@@ -28,6 +28,9 @@ AI client (Claude / Cursor / any MCP client)
 │  │ MCP server  │  │ Autonomous    │  │
 │  │ (58 tools)  │  │ agent loop    │  │
 │  └──────┬──────┘  └──────┬────────┘  │
+│                ┌──────────────────┐  │
+│  Telegram ───▶ │ Mini App :8080   │  │  (Kestrel, same process)
+│   /chart       │ chart+trading UI │  │
 │         └────────┬───────┘           │
 │                  ▼                   │
 │        Toobit.Agent.Core             │
@@ -211,6 +214,15 @@ export Agent__Telegram__PollTimeoutSeconds=30        # long-poll timeout 0-50 (d
 # export Agent__Telegram__Proxy=http://host:port     # HTTP(S) proxy for Telegram
 # export Agent__Toobit__BaseUrl=...                  # custom REST base URL
 # export Agent__Toobit__SocketUrl=...                # custom WebSocket URL
+
+# Telegram Mini App web host (live chart + trading UI):
+export Agent__Web__Enabled=true                      # default true
+export Agent__Web__PublicUrl=https://your-domain     # public HTTPS URL (/chart button)
+# export Agent__Web__Port=8080                       # bind port (panel $PORT overrides)
+# export Agent__Web__TradingEnabled=true             # false = UI orders blocked (kill-switch)
+# export Agent__Web__RequireTelegramAuth=true        # unset = auto (on with token+allow-list)
+# Classic equivalents also accepted: WEB_ENABLED, WEB_PORT, WEB_PUBLIC_URL,
+# WEB_TRADING_ENABLED, WEB_REQUIRE_TELEGRAM_AUTH, WEB_DATA_DIR
 ```
 
 > **Containers (Railway, Enzo, …):** only the four Telegram settings have
@@ -220,6 +232,8 @@ export Agent__Telegram__PollTimeoutSeconds=30        # long-poll timeout 0-50 (d
 > `Temperature`, `MaxTokens`, `IntervalSeconds`, `WatchSymbols`,
 > `MaxHistoryMessages`, `PollTimeoutSeconds` — must use the `Agent__*` names
 > shown above (double underscores, e.g. `Agent__Llm__Temperature`).
+> The Mini App settings also accept classic names (`WEB_ENABLED`,
+> `WEB_PUBLIC_URL`, `WEB_TRADING_ENABLED`, …) as fallbacks.
 
 Never commit these values — keep them in your shell environment, a systemd
 `EnvironmentFile`, your container orchestrator's secrets, or an untracked
@@ -296,6 +310,15 @@ Troubleshooting:
   the autonomous/Telegram brain must be a tool-calling model.
 - Bot says two copies are polling (HTTP 409): stop the old instance
   (`docker compose down` or another server/Termux copy) and keep only one.
+- Mini App shows a red error / candles never load: open it **from the
+  Telegram `/chart` button** (plain browser visits have no Telegram
+  `initData`); check the user is in `TELEGRAM_ALLOWED_USER_IDS`, and that
+  `WEB_PUBLIC_URL` is the exact public `https://` URL serving port 8080
+  (an `http://` or wrong-port URL breaks the WebApp). `401 unauthorized`
+  in the logs = auth token missing/invalid — reopen the Mini App.
+- Orders from the UI are rejected with "Live trading is disabled":
+  `WEB_TRADING_ENABLED=false` or read-only mode (`MCP_READ_ONLY=true`) is
+  blocking writes — flip the kill-switch only when you mean to trade live.
 
 Logs go to **stderr**, so stdout stays a clean MCP stdio channel.
 
@@ -619,6 +642,9 @@ Toobit.Agent/
 - Never commit API keys or secrets; use environment variables or a local untracked `appsettings.Development.json`.
 - Use `Agent:Mcp:ReadOnly=true` when you only need market data or portfolio inspection.
 - Test with small amounts or a sub-account before enabling the autonomous loop.
+- Mini App: keep Telegram auth on (token + allow-list) in any public deploy;
+  `WEB_REQUIRE_TELEGRAM_AUTH=false` is for local development only. Use
+  `WEB_TRADING_ENABLED=false` as the UI kill-switch when you only want charts.
 
 ## References
 
