@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.SemanticKernel;
 using Toobit.Agent.Core.Configuration;
 using Toobit.Agent.Core.Services;
 
@@ -234,6 +235,12 @@ public sealed class TelegramBotService : BackgroundService
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (HttpOperationException ex) when (ex.StatusCode == HttpStatusCode.PaymentRequired)
+            {
+                _logger.LogError(ex, "LLM quota exhausted (HTTP 402) for chat {ChatId}", message.ChatId);
+                reply = "LLM quota exhausted (HTTP 402): the configured model's free activity has ended or needs credit. " +
+                        "Set Agent__Llm__Model / Agent__Llm__Endpoint / Agent__Llm__ApiKey to a funded provider and restart the bot.";
             }
             catch (Exception ex)
             {
