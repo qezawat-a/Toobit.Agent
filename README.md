@@ -8,6 +8,15 @@ This repository follows the documented Toobit surfaces rather than hand-written 
 - [`toobit-docs/agent-skills`](https://github.com/toobit-docs/agent-skills) for the embedded agent skills under `skills/`.
 - [`api-docs.toobit.com/agent/mcp-server.html`](https://api-docs.toobit.com/agent/mcp-server.html) for the official MCP tool names and symbol conventions.
 
+> **Current status:** this is a **C# / .NET 11** app (Telegram bot + autonomous
+> agent + MCP tools). The live chart / Telegram Mini App is **not built yet** —
+> there is no web server, no OpenTick frontend, and no chart-drawing tools in
+> this repository today. Planned next (not implemented): Kestrel web host,
+> OpenTick UI vendored in, live Toobit candles/depth over SSE, real
+> spot/futures trading from the UI, and server-side chart drawings the agent
+> can create (`chart_draw`). Until then the container exposes **no HTTP
+> port**; it runs the Telegram long-polling bot and background loop only.
+
 ## Architecture
 
 ```
@@ -289,6 +298,45 @@ Troubleshooting:
 
 Logs go to **stderr**, so stdout stays a clean MCP stdio channel.
 
+### Deploy on Altare (container panel or SSH)
+
+Altare has no .NET entry in its **Software** language list (Node, Python, Go,
+Rust, C++, … — none of those is C#), and its **Template** tab is for ready-made
+sites. Do not pick either. Deploy this repo instead:
+
+1. **New app → GitHub tab** (or the "deploy any public repository" field):
+   enter `qezawat-a/Toobit.Agent` and continue. Altare rebuilds on every push
+   and builds the repo `Dockerfile` (`dotnet/sdk:11.0` → `aspnet:11.0`), so no
+   .NET option needs to exist in the panel.
+2. **Set env vars in the Altare panel** (never in code or a committed file):
+   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`, `LLM_PROVIDER`,
+   `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`, `TOOBIT_API_KEY`,
+   `TOOBIT_API_SECRET`, `AUTONOMOUS_ENABLED`, `AUTONOMOUS_WATCH_SYMBOLS`
+   (see `.env.docker.example` for the full list), plus
+   `Agent__Mcp__Enabled=false` — MCP stdio is for local desktop clients, not a
+   server container.
+3. Caveats:
+   - **No HTTP port** exists yet (bot + background loop only). If the panel
+     type expects a web port / healthcheck it may report the app unhealthy;
+     that is expected until the Mini App web host lands.
+   - **Persistent data** lives under `/root/.toobit-agent` (owner file, chat
+     history, memory, audit log). Attach a persistent volume/disk to that
+     path on the panel, otherwise a redeploy starts with empty memory/history
+     (the bot itself still works; credentials come from env vars).
+   - **Run only one instance.** Two copies polling Telegram get HTTP 409.
+
+**SSH alternative (recommended if Altare gives you SSH):** skip the app
+wizard, SSH into the server and run Compose yourself — no web port or
+healthcheck is involved and the `toobit-data` named volume persists:
+
+```bash
+git clone https://github.com/qezawat-a/Toobit.Agent.git
+cd Toobit.Agent
+cp .env.docker.example .env && nano .env     # fill real values, never commit .env
+docker compose up -d --build
+docker compose logs -f --tail=100
+```
+
 ### Android / Termux — not supported natively (proot-distro required)
 
 **Android/Termux is not supported.** There is no supported way to run the
@@ -509,6 +557,9 @@ Toobit.Agent/
 │   └── Toobit.Agent.Host/        # Composition root / stdio MCP host
 ├── skills/                       # Official Toobit agent skills
 ├── .claude/skills/toobit-net/    # Official Toobit.Net C# skill
+├── Dockerfile                    # Multi-stage .NET 11 image (no secrets baked in)
+├── docker-compose.yml            # Server deploy: env_file + named volume toobit-data
+├── .env.docker.example           # Env template — copy to untracked .env on the server
 └── Toobit.Agent.sln
 ```
 
