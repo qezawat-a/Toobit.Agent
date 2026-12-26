@@ -1,0 +1,24 @@
+services:
+  toobit-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: toobit-agent:latest
+    container_name: toobit-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      # MCP stdio is for local desktop clients; the server deployment runs Telegram + autonomous agent.
+      Agent__Mcp__Enabled: "false"
+    volumes:
+      - toobit-data:/root/.toobit-agent
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  toobit-data:

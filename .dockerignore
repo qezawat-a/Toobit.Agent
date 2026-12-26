@@ -1,3 +1,15 @@
 .git
+.gitignore
+.github
 **/bin/
 **/obj/
+
+# Deployment secrets are injected via docker compose env_file at runtime.
+.env
+.env.*
+!.env.docker.example
+src/Toobit.Agent.Host/appsettings.json
+src/Toobit.Agent.Host/appsettings.Development.json
+
+**/.DS_Store
+Thumbs.db

@@ -232,13 +232,60 @@ export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME=
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet run --project src/Toobit.Agent.Host -c Release -- --cli
 ```
 
-Docker alternative (uses the repo `Dockerfile`; put the Step 4 variables in an
-untracked `.env` file — never commit it):
+### Docker / Docker Compose deployment
+
+The image is built without any `appsettings*.json` or `.env` files, so local
+secrets are not baked into the image; all configuration comes from environment
+variables at runtime.
+
+```bash
+# On the server, from the repo root:
+cp .env.docker.example .env
+nano .env                                  # fill Telegram / LLM / Toobit values
+docker compose up -d --build               # builds the image and starts the container
+docker compose logs -f --tail=100          # follow stderr logs
+```
+
+Data under `~/.toobit-agent` (Telegram owner, chat history, memory, trade
+audit log) is stored in the named volume `toobit-data`, so it survives
+redeploys. The container has no published HTTP port yet: the current host is a
+Telegram long-polling bot plus background autonomous loop, not a web server.
+When the Mini App web host is added, it will expose its own port.
+
+Useful operations:
+
+```bash
+docker compose ps                          # container status
+docker compose restart                     # restart without rebuilding
+docker compose up -d --build               # rebuild after git pull
+docker compose down                        # stop (named volume is kept)
+docker compose down -v                     # stop and delete all persisted data
+```
+
+Plain `docker run` equivalent (still uses the named volume):
 
 ```bash
 docker build -t toobit-agent .
-docker run --rm --env-file .env toobit-agent
+docker run -d --name toobit-agent --restart unless-stopped \
+  --env-file .env \
+  -v toobit-data:/root/.toobit-agent \
+  toobit-agent
+
+docker logs -f --tail=100 toobit-agent
 ```
+
+Troubleshooting:
+
+- `Could not resolve host` / image pull fails: the server cannot reach
+  `mcr.microsoft.com` or NuGet during build; configure a registry/NuGet mirror
+  or build the image on a machine with access and `docker save` / `docker load`
+  it onto the server.
+- `Telegram polling error` or timeout: set `TELEGRAM_PROXY` or a Bot API mirror
+  in `TELEGRAM_API_URL`, then `docker compose restart`.
+- `LLM` errors: check `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`;
+  the autonomous/Telegram brain must be a tool-calling model.
+- Bot says two copies are polling (HTTP 409): stop the old instance
+  (`docker compose down` or another server/Termux copy) and keep only one.
 
 Logs go to **stderr**, so stdout stays a clean MCP stdio channel.
 

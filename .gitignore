@@ -26,6 +26,10 @@ bld/
 
 ## Secrets
 appsettings.*.local.json
+.env
+.env.*
+!.env.example
+!.env.docker.example
 *.pfx
 *.key
 
