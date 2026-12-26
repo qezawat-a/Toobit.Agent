@@ -10,6 +10,7 @@ using Toobit.Agent.Core.Configuration;
 using Toobit.Agent.Core.Services;
 using Toobit.Agent.Exchange;
 using Toobit.Agent.Mcp;
+using Toobit.Agent.Web;
 
 // ─────────────────────────────────────────────────────────────
 // Toobit.Agent Host
@@ -70,6 +71,12 @@ MapLegacy("TELEGRAM_ALLOWED_USER_IDS", "Agent:Telegram:AllowedUserIds");
 MapLegacy("TELEGRAM_API_URL", "Agent:Telegram:ApiUrl");
 MapLegacy("TELEGRAM_PROXY", "Agent:Telegram:Proxy");
 MapLegacy("TELEGRAM_POLL_TIMEOUT_SECONDS", "Agent:Telegram:PollTimeoutSeconds");
+MapLegacy("WEB_ENABLED", "Agent:Web:Enabled");
+MapLegacy("WEB_PORT", "Agent:Web:Port");
+MapLegacy("WEB_PUBLIC_URL", "Agent:Web:PublicUrl");
+MapLegacy("WEB_TRADING_ENABLED", "Agent:Web:TradingEnabled");
+MapLegacy("WEB_REQUIRE_TELEGRAM_AUTH", "Agent:Web:RequireTelegramAuth");
+MapLegacy("WEB_DATA_DIR", "Agent:Web:DataDir");
 if (legacyOverrides.Count > 0)
     builder.Configuration.AddInMemoryCollection(legacyOverrides);
 
@@ -99,6 +106,10 @@ builder.Services.AddToobitBrain(registerBackgroundServices: !cliMode);
 // MCP Server (stdio)
 var agentOptions = builder.Configuration.GetSection(AgentOptions.SectionName).Get<AgentOptions>() ?? new();
 
+// Telegram Mini App web host (chart + live trading UI). The drawing store is
+// registered regardless so the agent/MCP chart tools work in every mode.
+builder.Services.AddToobitWeb(registerHostedService: !cliMode && agentOptions.Web.Enabled);
+
 if (!cliMode && agentOptions.Mcp.Enabled)
 {
     builder.Services.AddToobitMcpTools();
@@ -123,6 +134,11 @@ logger.LogInformation("Autonomous Agent: {AutoEnabled}", agentOptions.Autonomous
 logger.LogInformation(
     "Telegram Bot: {TelegramEnabled}",
     agentOptions.Telegram.Enabled && !string.IsNullOrWhiteSpace(agentOptions.Telegram.BotToken));
+logger.LogInformation(
+    "Mini App Web: {WebEnabled} (port {Port}, public URL: {PublicUrl})",
+    agentOptions.Web.Enabled && !cliMode,
+    agentOptions.Web.Port,
+    string.IsNullOrWhiteSpace(agentOptions.Web.PublicUrl) ? "(not set)" : agentOptions.Web.PublicUrl);
 
 await host.RunAsync();
 

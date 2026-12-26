@@ -21,6 +21,17 @@
     <ProjectReference Include="..\Toobit.Agent.Exchange\Toobit.Agent.Exchange.csproj" />
     <ProjectReference Include="..\Toobit.Agent.Mcp\Toobit.Agent.Mcp.csproj" />
     <ProjectReference Include="..\Toobit.Agent.Brain\Toobit.Agent.Brain.csproj" />
+    <ProjectReference Include="..\Toobit.Agent.Web\Toobit.Agent.Web.csproj" />
+  </ItemGroup>
+
+  <!-- Mini App frontend (vendored OpenTick page) lives in the Web project;
+       copy it next to the host output/publish so Kestrel can serve it. -->
+  <ItemGroup>
+    <Content Include="..\Toobit.Agent.Web\wwwroot\**\*">
+      <Link>wwwroot\%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

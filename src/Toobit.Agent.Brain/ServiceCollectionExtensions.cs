@@ -93,6 +93,12 @@ public static class ServiceCollectionExtensions
                 kernel.Plugins.AddFromObject(new TradingPlugin(exchange, sp.GetRequiredService<MemoryStore>()), "Trading");
             }
 
+            var drawings = sp.GetService<IDrawingStore>();
+            if (drawings is not null && !kernel.Plugins.Contains("Chart"))
+            {
+                kernel.Plugins.AddFromObject(new ChartPlugin(drawings, agentOptions.Telegram), "Chart");
+            }
+
             return kernel;
         });
 

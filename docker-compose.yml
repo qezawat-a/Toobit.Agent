@@ -12,6 +12,11 @@ services:
       DOTNET_ENVIRONMENT: Production
       # MCP stdio is for local desktop clients; the server deployment runs Telegram + autonomous agent.
       Agent__Mcp__Enabled: "false"
+      # Mini App web host binds 8080 inside the container (see ports below).
+      Agent__Web__Port: "8080"
+    ports:
+      # Host port for the Mini App; put HTTPS (reverse proxy / panel domain) in front of it.
+      - "${WEB_HOST_PORT:-8080}:8080"
     volumes:
       - toobit-data:/root/.toobit-agent
     logging:

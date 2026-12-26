@@ -9,13 +9,12 @@ This repository follows the documented Toobit surfaces rather than hand-written 
 - [`api-docs.toobit.com/agent/mcp-server.html`](https://api-docs.toobit.com/agent/mcp-server.html) for the official MCP tool names and symbol conventions.
 
 > **Current status:** this is a **C# / .NET 11** app (Telegram bot + autonomous
-> agent + MCP tools). The live chart / Telegram Mini App is **not built yet** —
-> there is no web server, no OpenTick frontend, and no chart-drawing tools in
-> this repository today. Planned next (not implemented): Kestrel web host,
-> OpenTick UI vendored in, live Toobit candles/depth over SSE, real
-> spot/futures trading from the UI, and server-side chart drawings the agent
-> can create (`chart_draw`). Until then the container exposes **no HTTP
-> port**; it runs the Telegram long-polling bot and background loop only.
+> agent + MCP tools) **with the live Telegram Mini App built in**: a Kestrel
+> web host serves the vendored OpenTick chart (MIT) with live Toobit data
+> (candles, depth, quotes over SSE), all 8 indicators, real spot/USDT-M
+> futures trading from the UI, and server-side drawings the agent can create
+> and edit live (`chart_draw` and friends). Open it with the bot's `/chart`
+> command once `Agent:Web:PublicUrl` is set. See "Telegram Mini App" below.
 
 ## Architecture
 
@@ -256,10 +255,12 @@ docker compose logs -f --tail=100          # follow stderr logs
 ```
 
 Data under `~/.toobit-agent` (Telegram owner, chat history, memory, trade
-audit log) is stored in the named volume `toobit-data`, so it survives
-redeploys. The container has no published HTTP port yet: the current host is a
-Telegram long-polling bot plus background autonomous loop, not a web server.
-When the Mini App web host is added, it will expose its own port.
+audit log, Mini App drawings/alerts) is stored in the named volume
+`toobit-data`, so it survives redeploys. The Mini App web host listens on
+container port **8080**, published to host port `${WEB_HOST_PORT:-8080}`.
+Telegram requires a public **HTTPS** URL for Mini Apps: put your reverse
+proxy / panel domain TLS in front of that port and set `WEB_PUBLIC_URL` to
+it (the bot's `/chart` button points there).
 
 Useful operations:
 
@@ -311,14 +312,16 @@ sites. Do not pick either. Deploy this repo instead:
 2. **Set env vars in the Altare panel** (never in code or a committed file):
    `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`, `LLM_PROVIDER`,
    `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`, `TOOBIT_API_KEY`,
-   `TOOBIT_API_SECRET`, `AUTONOMOUS_ENABLED`, `AUTONOMOUS_WATCH_SYMBOLS`
+   `TOOBIT_API_SECRET`, `AUTONOMOUS_ENABLED`, `AUTONOMOUS_WATCH_SYMBOLS`,
+   `WEB_PUBLIC_URL` (your public HTTPS app URL), `WEB_TRADING_ENABLED`
    (see `.env.docker.example` for the full list), plus
    `Agent__Mcp__Enabled=false` — MCP stdio is for local desktop clients, not a
-   server container.
+   server container. The web host listens on container port $PORT (panel) or
+   8080; attach the panel's HTTPS domain to that port.
 3. Caveats:
-   - **No HTTP port** exists yet (bot + background loop only). If the panel
-     type expects a web port / healthcheck it may report the app unhealthy;
-     that is expected until the Mini App web host lands.
+   - **HTTPS is mandatory** for Telegram Mini Apps: `WEB_PUBLIC_URL` must be
+     a public `https://` URL reaching this container's port, or the `/chart`
+     button will not open inside Telegram.
    - **Persistent data** lives under `/root/.toobit-agent` (owner file, chat
      history, memory, audit log). Attach a persistent volume/disk to that
      path on the panel, otherwise a redeploy starts with empty memory/history
@@ -326,8 +329,8 @@ sites. Do not pick either. Deploy this repo instead:
    - **Run only one instance.** Two copies polling Telegram get HTTP 409.
 
 **SSH alternative (recommended if Altare gives you SSH):** skip the app
-wizard, SSH into the server and run Compose yourself — no web port or
-healthcheck is involved and the `toobit-data` named volume persists:
+wizard, SSH into the server and run Compose yourself — the
+`toobit-data` named volume persists and you control the HTTPS proxy:
 
 ```bash
 git clone https://github.com/qezawat-a/Toobit.Agent.git
@@ -399,6 +402,45 @@ Notes:
   `rockylinux/rockylinux:10` (login: `rockylinux`). Run
   `proot-distro search rockylinux` to see what your version accepts.
 
+## Telegram Mini App (live chart)
+
+The same process that runs the bot also serves a Telegram Mini App: the
+vendored [OpenTick](https://github.com/qezawat-a/opentick) terminal (MIT,
+see `src/Toobit.Agent.Web/wwwroot/OPENTICK-LICENSE.txt`; rebuild it with
+`python3 tools/build_miniapp.py <opentick-checkout>`), backed server-side by
+`Toobit.Net` through `IExchangeService`. Open it from Telegram with the
+bot's `/chart` command (needs `WEB_PUBLIC_URL`).
+
+What works inside:
+
+- **Live data:** BTC/ETH/SOL/XRP USDT-M candles (8 timeframes, 3000-bar
+  warm-up), depth-of-market, quotes and 24h change streamed over SSE;
+  indicators SMA/EMA/Bollinger/VWAP/RSI/MACD/Stochastic/ATR; replay mode.
+- **Real trading (not paper):** market/limit/stop orders, cancel, close
+  (full/partial) and TP/SL modify on USDT-M futures, plus spot
+  balance/order endpoints (`/api/spot/*`). The paper account engine and
+  account reset are disabled for the live account. MARKET futures orders go
+  out as LIMIT + `priceType: MARKET`, STOP_LIMIT is rejected (no such
+  Toobit order type). Emergency stops: `WEB_TRADING_ENABLED=false` or
+  `Agent:Mcp:ReadOnly=true` blocks every write from the UI.
+- **Agent-drawn chart:** drawings/alerts are stored server-side per user
+  (`drawings.json`/`alerts.json` under the web data dir) and synced live.
+  The agent draws with the Kernel `Chart` plugin / MCP tools
+  `chart_draw`, `chart_list_drawings`, `chart_delete_drawing`,
+  `chart_clear_drawings`, `chart_set_view` — e.g. *"draw a horizontal line
+  at 50000 on BTC and switch my chart to it"*. Drawing types mirror the UI:
+  trend, ray, ext, hline, vline, rect, fib, long, short, text.
+- **Auth:** the page posts Telegram `initData` to `/api/auth/telegram`;
+  the server verifies the official HMAC signature, `auth_date` freshness
+  and the Telegram allow-list, then issues a 12h session token used for API
+  and SSE calls. Toobit/LLM credentials never reach the browser. When no
+  bot token/allow-list is configured (or `WEB_REQUIRE_TELEGRAM_AUTH=false`)
+  the API runs in local-dev mode as user 0 — never use that publicly.
+
+Config (env): `WEB_ENABLED=true`, `WEB_PORT=8080` (or panel `$PORT`),
+`WEB_PUBLIC_URL=https://…`, `WEB_TRADING_ENABLED=true`,
+`WEB_REQUIRE_TELEGRAM_AUTH` (unset = auto), `WEB_DATA_DIR` (optional).
+
 ## Run the MCP server
 
 The host reads `appsettings.json` from its output directory, so it can be launched from anywhere:
@@ -448,6 +490,7 @@ your network, set `TELEGRAM_PROXY` (or `Agent__Telegram__Proxy`) or a Bot API
 mirror in `Agent__Telegram__ApiUrl`.
 
 Bot commands: `/help`, `/status` (spot/futures balances + open positions),
+`/chart` (open the live-trading Mini App, needs `WEB_PUBLIC_URL`),
 `/reset` (clear conversation), `/id` (show your Telegram user ID).
 Conversations are stored per chat under `~/.toobit-agent/chats`.
 The bot only answers private chats from authorized users.
@@ -516,6 +559,12 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | `Telegram` | `AllowedUserIds` | Comma-separated allowed Telegram user IDs (empty = first user becomes owner) |
 | `Telegram` | `ApiUrl` / `Proxy` | Optional Bot API mirror / HTTP(S) proxy |
 | `Telegram` | `PollTimeoutSeconds` | Long-polling timeout, 0-50 (default 30) |
+| `Web` | `Enabled` / `Port` | Mini App web host on/off and bind port (default 8080; panel `$PORT` wins) |
+| `Web` | `PublicUrl` | Public HTTPS Mini App URL shown by the bot's `/chart` button (`WEB_PUBLIC_URL`) |
+| `Web` | `TradingEnabled` | Master switch for order placement from the Mini App (default true) |
+| `Web` | `RequireTelegramAuth` | Force initData auth; empty = auto (on when bot token + allow-list set) |
+| `Web` | `DataDir` | Drawings/alerts directory (default `~/.toobit-agent/web`) |
+| `Web` | `MaxAuthAgeSeconds` | Max accepted initData `auth_date` age (default 300) |
 
 Prefer environment variables for credentials:
 
@@ -553,8 +602,10 @@ Toobit.Agent/
 │   ├── Toobit.Agent.Core/        # Options, IExchangeService, enum/symbol helpers
 │   ├── Toobit.Agent.Exchange/    # Toobit.Net 4.11.0 adapter
 │   ├── Toobit.Agent.Mcp/         # Official-name MCP tools
-│   ├── Toobit.Agent.Brain/       # Semantic Kernel plugin + autonomous loop
+│   ├── Toobit.Agent.Brain/       # Semantic Kernel plugin + autonomous loop + chart plugin
+│   ├── Toobit.Agent.Web/         # Mini App Kestrel host: API/SSE, Toobit bridge, vendored OpenTick UI
 │   └── Toobit.Agent.Host/        # Composition root / stdio MCP host
+├── tools/build_miniapp.py        # Rebuild wwwroot/index.html from an OpenTick checkout
 ├── skills/                       # Official Toobit agent skills
 ├── .claude/skills/toobit-net/    # Official Toobit.Net C# skill
 ├── Dockerfile                    # Multi-stage .NET 11 image (no secrets baked in)

@@ -36,6 +36,54 @@ public sealed class AgentOptions
     /// Telegram bot settings.
     /// </summary>
     public TelegramOptions Telegram { get; set; } = new();
+
+    /// <summary>
+    /// Telegram Mini App web host settings (live chart + trading UI served by Kestrel).
+    /// </summary>
+    public WebOptions Web { get; set; } = new();
+}
+
+public sealed class WebOptions
+{
+    /// <summary>
+    /// Run the Mini App web host alongside the bot/agent. Default true.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Bind port inside the container (0.0.0.0). The PORT environment variable
+    /// (set by most container panels) overrides this when present.
+    /// </summary>
+    public int Port { get; set; } = 8080;
+
+    /// <summary>
+    /// Public HTTPS URL of the Mini App, e.g. https://app.example.com.
+    /// Shown by the Telegram bot's /chart command as a web_app button.
+    /// </summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Master kill-switch for order placement from the Mini App. When false,
+    /// all order/close/modify endpoints are rejected (reads keep working).
+    /// Agent:Mcp:ReadOnly also blocks writes.
+    /// </summary>
+    public bool TradingEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Require a valid Telegram initData session for /api calls.
+    /// null (default) = auto: required when both the bot token and the
+    /// Telegram allow-list are configured. Set false for local development.
+    /// </summary>
+    public bool? RequireTelegramAuth { get; set; }
+
+    /// <summary>
+    /// Data directory for server-side chart drawings and alerts.
+    /// Empty = ~/.toobit-agent/web.
+    /// </summary>
+    public string? DataDir { get; set; }
+
+    /// <summary>Maximum accepted age of Telegram initData auth_date, seconds.</summary>
+    public int MaxAuthAgeSeconds { get; set; } = 300;
 }
 
 public sealed class ToobitCredentialsOptions

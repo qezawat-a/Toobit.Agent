@@ -201,6 +201,7 @@ public sealed class TelegramBotService : BackgroundService
 
         var sessionId = $"tg:{message.ChatId}";
         string? reply = null;
+        string? chartUrl = null;
         var handled = true;
 
         if (text.StartsWith('/'))
@@ -212,6 +213,7 @@ public sealed class TelegramBotService : BackgroundService
                 "/id" => $"Your Telegram user ID is {message.UserId}",
                 "/reset" => ResetConversation(sessionId),
                 "/status" => await BuildStatusAsync(ct),
+                "/chart" => ChartText(out chartUrl),
                 _ => null
             };
             if (reply is null)
@@ -243,7 +245,25 @@ public sealed class TelegramBotService : BackgroundService
         if (newOwner)
             reply = $"You are now the bot owner (Telegram id {message.UserId}). Only you can use it.\n\n" + reply;
 
-        await SendMessageAsync(http, apiBase, token, message.ChatId, reply ?? "(empty response)", ct);
+        await SendMessageAsync(http, apiBase, token, message.ChatId, reply ?? "(empty response)", ct, chartUrl);
+    }
+
+    private string ChartText(out string? url)
+    {
+        url = _options.Value.Web.PublicUrl?.Trim();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            url = null;
+            return "The Mini App URL is not configured on the server yet. " +
+                   "Set Agent__Web__PublicUrl (or WEB_PUBLIC_URL) to the public HTTPS URL of the web host, then try /chart again.";
+        }
+        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            var configured = url;
+            url = null;
+            return $"The configured Mini App URL '{configured}' must be a public https:// URL (Telegram requirement).";
+        }
+        return "📈 Live Toobit chart — tap below to open the Mini App:";
     }
 
     private string ResetConversation(string sessionId)
@@ -260,6 +280,7 @@ public sealed class TelegramBotService : BackgroundService
         "• long 0.001 BTC-SWAP-USDT with SL 49000 TP 51000\n\n" +
         "Commands:\n" +
         "/status — spot/futures balances and open positions\n" +
+        "/chart — open the live chart (Telegram Mini App)\n" +
         "/reset — clear this conversation\n" +
         "/id — show your Telegram user ID\n" +
         "/help — show this message";
@@ -510,7 +531,8 @@ public sealed class TelegramBotService : BackgroundService
         string token,
         long chatId,
         string text,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? webAppUrl = null)
     {
         if (string.IsNullOrWhiteSpace(text))
             text = "(empty response)";
@@ -519,12 +541,23 @@ public sealed class TelegramBotService : BackgroundService
         {
             try
             {
-                await PostJsonAsync(http, $"{apiBase}/bot{token}/sendMessage", new
+                var payload = new Dictionary<string, object?>
                 {
-                    chat_id = chatId,
-                    text = chunk,
-                    disable_web_page_preview = true
-                }, ct);
+                    ["chat_id"] = chatId,
+                    ["text"] = chunk,
+                    ["disable_web_page_preview"] = true
+                };
+                if (!string.IsNullOrWhiteSpace(webAppUrl))
+                {
+                    payload["reply_markup"] = new
+                    {
+                        inline_keyboard = new[]
+                        {
+                            new[] { new { text = "📈 Open live chart", web_app = new { url = webAppUrl } } }
+                        }
+                    };
+                }
+                await PostJsonAsync(http, $"{apiBase}/bot{token}/sendMessage", payload, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
